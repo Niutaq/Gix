@@ -3,25 +3,52 @@
 package utilities
 
 import (
-	// Standard libraries
+	"context"
 	"errors"
-	"fmt"
 	"os/exec"
+	"regexp"
+	"strconv"
+	"time"
 )
 
-// fetchNativeLocation tries to get location via 'geoclue' using gdbus or similar tools.
-// Note: Linux location is tricky without CGO/D-Bus bindings. This is a basic attempt.
-func fetchNativeLocation() (float64, float64, error) {
+var (
+	linuxLatRegex = regexp.MustCompile(`(?m)^\s*Latitude:\s*([-+]?\d+(?:\.\d+)?)`)
+	linuxLonRegex = regexp.MustCompile(`(?m)^\s*Longitude:\s*([-+]?\d+(?:\.\d+)?)`)
+)
 
-	// SonarQube: where-am-i is an optional system tool.
+// fetchNativeLocation queries GeoClue2 via the optional `where-am-i` CLI when installed on Linux.
+func fetchNativeLocation() (float64, float64, error) {
 	path, err := exec.LookPath("where-am-i")
-	if err == nil && path != "" {
-		cmd := exec.Command(path)
-		out, err := cmd.Output()
-		if err == nil {
-			fmt.Printf("Native Location: %s\n", out)
-		}
+	if err != nil || path == "" {
+		return 0, 0, errors.New("linux native location unavailable (where-am-i not installed)")
 	}
 
-	return 0, 0, errors.New("linux native location not implemented (use IP fallback)")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// -t 4 tells where-am-i to exit after 4 seconds instead of waiting indefinitely.
+	out, err := exec.CommandContext(ctx, path, "-t", "4").Output()
+	if err != nil && len(out) == 0 {
+		return 0, 0, err
+	}
+
+	lat, lon, ok := parseWhereAmIOutput(string(out))
+	if !ok {
+		return 0, 0, errors.New("linux native location returned no coordinates")
+	}
+	return lat, lon, nil
+}
+
+func parseWhereAmIOutput(raw string) (float64, float64, bool) {
+	latM := linuxLatRegex.FindStringSubmatch(raw)
+	lonM := linuxLonRegex.FindStringSubmatch(raw)
+	if len(latM) < 2 || len(lonM) < 2 {
+		return 0, 0, false
+	}
+	lat, err1 := strconv.ParseFloat(latM[1], 64)
+	lon, err2 := strconv.ParseFloat(lonM[1], 64)
+	if err1 != nil || err2 != nil || (lat == 0 && lon == 0) {
+		return 0, 0, false
+	}
+	return lat, lon, true
 }

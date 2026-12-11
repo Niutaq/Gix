@@ -356,23 +356,18 @@ func DrawChartLines(gtx layout.Context, window *app.Window, ctx chartLayoutConte
 	drawEndDots(gtx, window, lastPt, alpha)
 }
 
-// drawEndDots renders the end points of the chart with a circle and a core, including a pulsing animation.
-func drawEndDots(gtx layout.Context, window *app.Window, pt f32.Point, alpha uint8) {
-	t := float64(time.Now().UnixMilli()) / 1000.0
-	pulse := float32(math.Sin(t*4.0)*0.5 + 0.5) // 0..1 pulse
-
-	// Outer Pulse Circle - more subtle in Light Mode
-	baseAlpha := 0.3
+// drawEndDots renders the end point of the chart with a soft halo, accent ring, and crisp core.
+func drawEndDots(gtx layout.Context, _ *app.Window, pt f32.Point, alpha uint8) {
+	haloAlpha := uint8(float32(alpha) * 0.28)
 	if AppColors.Background.R > 200 {
-		baseAlpha = 0.40
+		haloAlpha = uint8(float32(alpha) * 0.36)
 	}
-	pulseAlpha := uint8(float32(alpha) * (1.0 - pulse) * float32(baseAlpha))
 
-	pCircle := clip.Ellipse{
-		Min: image.Point{X: int(pt.X) - int(5.0+pulse*10.0), Y: int(pt.Y) - int(5.0+pulse*10.0)},
-		Max: image.Point{X: int(pt.X) + int(5.0+pulse*10.0), Y: int(pt.Y) + int(5.0+pulse*10.0)},
+	halo := clip.Ellipse{
+		Min: image.Point{X: int(pt.X) - 9, Y: int(pt.Y) - 9},
+		Max: image.Point{X: int(pt.X) + 9, Y: int(pt.Y) + 9},
 	}.Op(gtx.Ops)
-	paint.FillShape(gtx.Ops, applyAlpha(AppColors.Accent1, pulseAlpha), pCircle)
+	paint.FillShape(gtx.Ops, applyAlpha(AppColors.Accent1, haloAlpha), halo)
 
 	circle := clip.Ellipse{
 		Min: image.Point{X: int(pt.X) - 5, Y: int(pt.Y) - 5},
@@ -385,9 +380,6 @@ func drawEndDots(gtx layout.Context, window *app.Window, pt f32.Point, alpha uin
 		Max: image.Point{X: int(pt.X) + 2, Y: int(pt.Y) + 2},
 	}.Op(gtx.Ops)
 	paint.FillShape(gtx.Ops, applyAlpha(color.NRGBA{R: 255, G: 255, B: 255, A: 255}, alpha), core)
-
-	// Redraw for animation
-	window.Invalidate()
 }
 
 // drawChartLabels renders labels for the chart's start, end, and last value.
@@ -404,7 +396,7 @@ func drawChartLabels(gtx layout.Context, theme *material.Theme, ctx chartLayoutC
 	lastPt := getPointAt(ctx, total-1, total, lastVal, lc.Timestamps)
 
 	valTxt := fmt.Sprintf("%.3f", lastVal)
-	lblVal := material.Caption(theme, valTxt)
+	lblVal := newCaption(theme, valTxt)
 	lblVal.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	if AppColors.Background.R > 200 {
 		lblVal.Color = color.NRGBA{R: 0, G: 0, B: 0, A: 255}
@@ -443,7 +435,7 @@ func drawChartLabels(gtx layout.Context, theme *material.Theme, ctx chartLayoutC
 		maxOffset := image.Point{X: int(ctx.paddingX), Y: 15}
 		stack := op.Offset(maxOffset).Push(gtx.Ops)
 
-		lbl := material.Caption(theme, fmt.Sprintf("%.3f", ctx.maxVal))
+		lbl := newCaption(theme, fmt.Sprintf("%.3f", ctx.maxVal))
 		lbl.Color = applyAlpha(labelCol, 180)
 		lbl.TextSize = unit.Sp(10)
 		lbl.Layout(gtx)
@@ -467,7 +459,7 @@ func drawChartLabels(gtx layout.Context, theme *material.Theme, ctx chartLayoutC
 		dateOffset := image.Point{X: int(ctx.paddingX), Y: int(ctx.height) - 20}
 		stack := op.Offset(dateOffset).Push(gtx.Ops)
 
-		lbl := material.Caption(theme, startTxt)
+		lbl := newCaption(theme, startTxt)
 		lbl.Color = applyAlpha(labelCol, 200)
 		lbl.TextSize = unit.Sp(10)
 		lbl.Layout(gtx)
@@ -480,7 +472,7 @@ func drawChartLabels(gtx layout.Context, theme *material.Theme, ctx chartLayoutC
 		endOffset := image.Point{X: int(ctx.width) - 50, Y: int(ctx.height) - 20}
 		stack := op.Offset(endOffset).Push(gtx.Ops)
 
-		lbl := material.Caption(theme, endTxt)
+		lbl := newCaption(theme, endTxt)
 		lbl.Color = applyAlpha(labelCol, 200)
 		lbl.TextSize = unit.Sp(10)
 		lbl.Layout(gtx)
@@ -588,7 +580,7 @@ func drawTooltip(gtx layout.Context, theme *material.Theme, ctx chartLayoutConte
 		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Caption(theme, valTxt)
+					lbl := newCaption(theme, valTxt)
 					lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 					lbl.Font.Weight = font.Bold
 					lbl.TextSize = unit.Sp(13)
@@ -598,7 +590,7 @@ func drawTooltip(gtx layout.Context, theme *material.Theme, ctx chartLayoutConte
 					if timeTxt == "" {
 						return layout.Dimensions{}
 					}
-					lbl := material.Caption(theme, timeTxt)
+					lbl := newCaption(theme, timeTxt)
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					lbl.TextSize = unit.Sp(10)
 					return lbl.Layout(gtx)

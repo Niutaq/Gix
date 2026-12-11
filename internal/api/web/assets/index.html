@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0e13" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Gix — Currency Market</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="apple-touch-icon" href="/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 1. Left Currency Rail (Desktop vertical / Mobile horizontal) -->
+    <aside class="currency-rail">
+      <div class="rail-head">Currencies</div>
+      <div id="currencyBar" class="currency-list" role="tablist" aria-label="Currencies"></div>
+      <button id="langBtn" class="lang-trigger" title="Language">
+        <span id="langCode">EN</span>
+        <small id="langName">English</small>
+      </button>
+    </aside>
+
+    <!-- 2. Full-height Interactive Map Pane -->
+    <section class="map-pane" id="mapPane">
+      <div id="map" class="map-canvas"></div>
+      <div id="mapStatus" class="map-pill hidden">Searching…</div>
+    </section>
+
+    <!-- 3. Center Currency Market Column -->
+    <main class="market-pane">
+      <header class="market-header">
+        <div class="header-left">
+          <img src="/icon.png" alt="Gix" class="mobile-logo" />
+          <div>
+            <h1 class="market-title">Currency Market <span id="liveDot" class="live-dot"></span></h1>
+            <p class="market-sub">Real-time Exchange Monitor</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="mobileMapToggle" class="ghost-btn mobile-only" title="Toggle Map / Chart">Map</button>
+          <button id="cpToggleBtn" class="cp-btn" title="Control Panel">Control Panel</button>
+          <button id="themeBtn" class="circle-btn" title="Switch Dark / Light">◐</button>
+        </div>
+      </header>
+
+      <form id="searchForm" class="search-bar">
+        <div class="search-input-wrap">
+          <input id="searchInput" type="search" placeholder="Search city or cantor…" autocomplete="off" />
+        </div>
+        <button type="submit" id="locateBtn" class="gold-btn">Locate</button>
+      </form>
+
+      <div class="toolbar">
+        <div class="sort-group" id="sortBar">
+          <span class="sort-label">Sort:</span>
+          <button data-sort="NAME" class="sort-chip">Name</button>
+          <button data-sort="BUY" class="sort-chip">Buy</button>
+          <button data-sort="SELL" class="sort-chip">Sell</button>
+          <button data-sort="DIST" class="sort-chip active">Distance</button>
+        </div>
+        <span id="locStatus" class="loc-status"></span>
+      </div>
+
+      <section id="cantorList" class="cantor-list" aria-live="polite"></section>
+    </main>
+
+    <!-- 4. Right Rail: Analysis Trend & Market Snapshot OR Control Panel -->
+    <aside class="right-rail" id="rightRail">
+      <!-- Analysis View -->
+      <div id="analysisView" class="rail-view">
+        <div class="rail-title-block">
+          <h2 class="rail-title">Analysis</h2>
+          <p class="rail-sub">Trend Predictions</p>
+        </div>
+
+        <div class="chart-toolbar">
+          <span id="pairLabel" class="pair-label">EUR/PLN</span>
+          <div class="seg-group" id="modeBar">
+            <button data-mode="BUY" class="seg-btn">Buy</button>
+            <button data-mode="SELL" class="seg-btn active">Sell</button>
+          </div>
+          <div class="seg-group" id="tfBar">
+            <button data-days="1" class="seg-btn">1D</button>
+            <button data-days="7" class="seg-btn active">7D</button>
+            <button data-days="30" class="seg-btn">30D</button>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-meta">
+            <span id="chartMin">—</span>
+            <strong id="chartMax">—</strong>
+          </div>
+          <svg id="trendSvg" class="trend-svg" viewBox="0 0 320 150" preserveAspectRatio="none"></svg>
+          <div class="chart-dates">
+            <span id="chartStart">—</span>
+            <span id="chartEnd">Now</span>
+          </div>
+        </div>
+
+        <div id="selectedNotch" class="notch hidden">
+          <span id="notchDist" class="notch-badge"></span>
+          <div class="notch-info">
+            <strong id="notchName"></strong>
+            <small id="notchAddr"></small>
+          </div>
+        </div>
+
+        <div class="snapshot">
+          <h3>Market snapshot</h3>
+          <div class="snap-row"><span>Best buy</span><strong id="snapBestBuy" class="gold">—</strong></div>
+          <div class="snap-row"><span>Best sell</span><strong id="snapBestSell" class="gold">—</strong></div>
+          <div class="snap-row"><span>Avg spread</span><strong id="snapAvgSpread">—</strong></div>
+          <div class="snap-row"><span>Live quotes (<span id="snapCurr">EUR</span>)</span><strong id="snapQuotes">0</strong></div>
+          <div class="snap-row"><span>History points</span><strong id="snapHistPts">0</strong></div>
+          <p id="snapHint" class="snap-hint"></p>
+        </div>
+      </div>
+
+      <!-- Control Panel View -->
+      <div id="cpView" class="rail-view hidden">
+        <div class="cp-head">
+          <h2 class="rail-title">Control Panel</h2>
+          <button id="cpCloseBtn" class="close-x" title="Close">×</button>
+        </div>
+
+        <div class="cp-tabs" id="cpTabs">
+          <button data-tab="cost" class="cp-tab active">Cost Management</button>
+          <button data-tab="geo" class="cp-tab">Geo</button>
+          <button data-tab="debug" class="cp-tab">Debug</button>
+        </div>
+
+        <div id="cpTabCost" class="cp-panel"></div>
+
+        <div id="cpTabGeo" class="cp-panel hidden">
+          <div class="cp-section-lbl">GEO LOCATION SETTINGS</div>
+          <form id="homeCityForm" class="home-city-row">
+            <input id="homeCityInput" type="text" placeholder="Home city (e.g. Stalowa Wola)" />
+            <button type="submit" class="gold-btn sm">Save</button>
+          </form>
+          <p id="homeCityMsg" class="cp-muted">Tap Locate for real phone GPS, or save a Home city for desktop.</p>
+          <button id="useGpsBtn" class="ghost-btn full">Use Device GPS</button>
+        </div>
+
+        <div id="cpTabDebug" class="cp-panel hidden">
+          <div class="cp-section-lbl">RUNTIME DIAGNOSTICS</div>
+          <div id="debugInfo" class="debug-box"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/app.js"></script>
+</body>
+</html>

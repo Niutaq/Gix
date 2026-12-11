@@ -47,7 +47,7 @@ const defaultLocalAPI = "http://127.0.0.1:8080"
 
 // main is the entry point of the application that initializes configuration, sets up the main window, and starts the app loop.
 func main() {
-	apiBase := flag.String("api", defaultLocalAPI, "API base URL (default: local Gix-API)")
+	apiBase := flag.String("api", defaultAPIBase(), "API base URL (default: local Gix-API or browser origin)")
 	tracePath := flag.String("trace", "", "Path to write trace file")
 	pprofAddr := flag.String("pprof", "", "Optional pprof listen address (e.g. 127.0.0.1:6060)")
 	flag.Parse()
@@ -214,7 +214,7 @@ func initializeAppState(config utilities.AppConfig) *utilities.AppState {
 			HistoryDays:           7,
 			TimeframeButtons:      make([]widget.Clickable, 3),
 			IntroAnim: utilities.IntroAnim{
-				Active:    runtime.GOOS != "linux",
+				Active:    runtime.GOOS != "linux" && runtime.GOOS != "js",
 				StartTime: time.Now(),
 			},
 			ControlPanelTabs: make([]widget.Clickable, 5),

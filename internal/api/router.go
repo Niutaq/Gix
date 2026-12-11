@@ -5,6 +5,7 @@ import (
 
 	"github.com/Niutaq/Gix/internal/api/handlers"
 	"github.com/Niutaq/Gix/internal/api/middleware"
+	"github.com/Niutaq/Gix/internal/api/web"
 	"github.com/Niutaq/Gix/internal/infrastructure"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
@@ -40,6 +41,7 @@ func SetupRouter(app *infrastructure.AppState) *gin.Engine {
 		}
 	}
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	web.RegisterRoutes(r)
 
 	return r
 }

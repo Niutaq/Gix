@@ -2,7 +2,7 @@
 services:
   # Database
   db:
-    image: timescale/timescaledb:latest-pg16
+    image: docker.io/timescale/timescaledb:latest-pg16
     container_name: gix-db
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -18,7 +18,7 @@ services:
 
   # Redis
   redis:
-    image: redis:8-alpine
+    image: docker.io/library/redis:8-alpine
     container_name: gix-redis
     ports:
       - "127.0.0.1:6379:6379"
@@ -26,7 +26,7 @@ services:
 
   # NATS JetStream
   nats:
-    image: nats:2.11
+    image: docker.io/library/nats:2.11
     container_name: gix-nats
     command: "-js"
     ports:
@@ -35,7 +35,7 @@ services:
 
   # Offline LLM (Ollama) — no cloud API keys. Pull a model once: task llm:pull
   ollama:
-    image: ollama/ollama:latest
+    image: docker.io/ollama/ollama:latest
     container_name: gix-ollama
     ports:
       - "127.0.0.1:11434:11434"
@@ -80,21 +80,6 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:8081:8081"
-    develop:
-      watch:
-        - action: sync
-          path: .
-          target: /app
-          ignore:
-            - tmp
-            - vendor
-            - .git
-        - action: rebuild
-          path: go.mod
-        - action: rebuild
-          path: go.sum
-        - action: rebuild
-          path: Dockerfile
     environment:
       DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable"
       REDIS_URL: "redis://redis:6379/0"

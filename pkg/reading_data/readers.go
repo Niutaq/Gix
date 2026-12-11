@@ -8,7 +8,7 @@ import (
 	"gioui.org/font/opentype"
 )
 
-//go:embed fonts/*
+//go:embed fonts/Kanit-Regular.ttf fonts/NS.ttf
 var fontFiles embed.FS
 
 // LoadAndParseFont loads and parses a font file from the embedded filesystem

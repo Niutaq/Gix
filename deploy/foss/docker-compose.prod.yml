@@ -1,0 +1,119 @@
+# Production CNCF/FOSS stack for $0/mo hosting (Oracle Cloud Always Free ARM/AMD64 or home server).
+# Works with both Docker Compose and Podman Compose (fully-qualified image names, zero exposed DB ports).
+#
+# Usage:
+#   Option A (public VPS + domain, auto-HTTPS via Caddy):
+#     docker compose -f deploy/foss/docker-compose.prod.yml --env-file .env --profile caddy up -d --build
+#
+#   Option B (no public IP / no open ports, free HTTPS via Cloudflare Tunnel):
+#     CLOUDFLARE_TUNNEL_TOKEN=... docker compose -f deploy/foss/docker-compose.prod.yml --env-file .env --profile tunnel up -d --build
+
+services:
+  db:
+    image: docker.io/timescale/timescaledb:latest-pg16
+    container_name: gix-prod-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - gix-prod-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: docker.io/library/redis:8-alpine
+    container_name: gix-prod-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - gix-prod-redis:/data
+    restart: unless-stopped
+
+  nats:
+    image: docker.io/library/nats:2.11
+    container_name: gix-prod-nats
+    command: ["-js", "-sd", "/data"]
+    volumes:
+      - gix-prod-nats:/data
+    restart: unless-stopped
+
+  app:
+    container_name: gix-prod-app
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable"
+      REDIS_URL: "redis://redis:6379/0"
+      NATS_URL: "nats://nats:4222"
+      GIX_API_KEY: "${GIX_API_KEY:?Set a strong random GIX_API_KEY in .env before exposing to the internet}"
+      GIX_CORS_ORIGINS: "${GIX_CORS_ORIGINS:-}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-ollama}"
+      GIX_ENABLE_LLM_FALLBACK: "${GIX_ENABLE_LLM_FALLBACK:-0}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash-lite}"
+      GIX_DECISION_ENABLED: "${GIX_DECISION_ENABLED:-1}"
+      DD_TRACE_ENABLED: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      nats:
+        condition: service_started
+    restart: unless-stopped
+
+  cost-estimator:
+    container_name: gix-prod-estimator
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command: ["./cost-estimator"]
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable"
+      NATS_URL: "nats://nats:4222"
+    depends_on:
+      db:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    restart: unless-stopped
+
+  caddy:
+    profiles: ["caddy"]
+    image: docker.io/library/caddy:2-alpine
+    container_name: gix-prod-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GIX_DOMAIN: "${GIX_DOMAIN:-:80}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  cloudflared:
+    profiles: ["tunnel"]
+    image: docker.io/cloudflare/cloudflared:latest
+    container_name: gix-prod-tunnel
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  gix-prod-db:
+  gix-prod-redis:
+  gix-prod-nats:
+  caddy-data:
+  caddy-config:

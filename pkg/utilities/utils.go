@@ -170,7 +170,7 @@ func layoutWindowTooSmall(gtx layout.Context, theme *material.Theme, state *AppS
 		return layout.Inset{Left: unit.Dp(24), Right: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					t := material.H6(theme, GetTranslation(state.UI.Language, "window_too_small_title"))
+					t := newH6(theme, GetTranslation(state.UI.Language, "window_too_small_title"))
 					t.Color = AppColors.Accent1
 					t.Font.Weight = font.Bold
 					t.Alignment = text.Middle
@@ -178,7 +178,7 @@ func layoutWindowTooSmall(gtx layout.Context, theme *material.Theme, state *AppS
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					b := material.Body1(theme, GetTranslation(state.UI.Language, "window_too_small_body"))
+					b := newBody1(theme, GetTranslation(state.UI.Language, "window_too_small_body"))
 					b.Color = AppColors.Text
 					b.Alignment = text.Middle
 					return b.Layout(gtx)
@@ -212,6 +212,7 @@ func StartFinOpsMonitoring(window *app.Window, state *AppState, config AppConfig
 		}
 
 		failLogged = false
+		enrichFinOpsWithOpenCostAndFlow(client, config.APIFinOpsURL, &status)
 		state.SetFinOpsStatus(status)
 		window.Invalidate()
 	}
@@ -253,17 +254,18 @@ func layoutFinOpsDashboard(gtx layout.Context, window *app.Window, theme *materi
 	}
 	tabs := []string{
 		GetTranslation(lang, "cp_tab_finops"),
+		GetTranslation(lang, "cp_tab_geo"),
 		GetTranslation(lang, "cp_tab_scraper"),
 		GetTranslation(lang, "cp_tab_providers"),
-		GetTranslation(lang, "cp_tab_geo"),
 		GetTranslation(lang, "cp_tab_debug"),
 	}
 	return layout.Inset{Top: pad, Left: pad, Right: pad, Bottom: pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.H6(theme, GetTranslation(lang, "control_panel"))
+						lbl := newH6(theme, GetTranslation(lang, "control_panel"))
 						lbl.Color = AppColors.Accent1
 						lbl.Font.Weight = font.Bold
 						if compact {
@@ -277,17 +279,22 @@ func layoutFinOpsDashboard(gtx layout.Context, window *app.Window, theme *materi
 							window.Invalidate()
 						}
 						return state.UI.FinOpsBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								bgCol := color.NRGBA{R: 255, G: 50, B: 50, A: 40}
-								if state.UI.FinOpsBtn.Hovered() {
-									bgCol = color.NRGBA{R: 255, G: 50, B: 50, A: 80}
-								}
-								rect := image.Rect(0, 0, gtx.Constraints.Min.X, gtx.Constraints.Min.Y)
-								paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(rect, 6).Op(gtx.Ops))
-								return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return DrawIconClose(gtx, color.NRGBA{R: 255, G: 150, B: 150, A: 255})
-								})
-							})
+							bgCol := color.NRGBA{R: 255, G: 50, B: 50, A: 36}
+							if state.UI.FinOpsBtn.Hovered() {
+								bgCol = color.NRGBA{R: 255, G: 50, B: 50, A: 80}
+							}
+							return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+								layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+									sz := gtx.Constraints.Min
+									paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(unit.Dp(8))).Op(gtx.Ops))
+									return layout.Dimensions{Size: sz}
+								}),
+								layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return DrawIconClose(gtx, color.NRGBA{R: 255, G: 150, B: 150, A: 255})
+									})
+								}),
+							)
 						})
 					}),
 				)
@@ -301,19 +308,16 @@ func layoutFinOpsDashboard(gtx layout.Context, window *app.Window, theme *materi
 				body := func(gtx layout.Context) layout.Dimensions {
 					switch state.UI.ControlPanelTab {
 					case 1:
-						return layoutScraperTab(gtx, theme, state, window, lang)
-					case 2:
-						return layoutProvidersTab(gtx, theme, state, lang)
-					case 3:
 						return layoutGeoTab(gtx, theme, state, window, lang)
+					case 2:
+						return layoutScraperTab(gtx, theme, state, window, lang)
+					case 3:
+						return layoutProvidersTab(gtx, theme, state, lang)
 					case 4:
 						return layoutDebugTab(gtx, theme, state, lang)
 					default:
 						return layoutFinOpsTab(gtx, theme, finOps, lang)
 					}
-				}
-				if !compact {
-					return body(gtx)
 				}
 				state.UI.ControlPanelList.Axis = layout.Vertical
 				return material.List(theme, &state.UI.ControlPanelList).Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
@@ -339,11 +343,8 @@ func controlPanelTabColors(state *AppState, idx int) (bgCol, txtCol color.NRGBA)
 	return bgCol, txtCol
 }
 
-// controlPanelTabLabel shortens long tab labels in compact mode.
-func controlPanelTabLabel(tabName string, compact bool) string {
-	if compact && len([]rune(tabName)) > 8 {
-		return string([]rune(tabName)[:7]) + "…"
-	}
+// controlPanelTabLabel keeps full tab titles readable without cutting words off.
+func controlPanelTabLabel(tabName string, _ bool) string {
 	return tabName
 }
 
@@ -358,7 +359,13 @@ func layoutControlPanelTab(gtx layout.Context, window *app.Window, theme *materi
 		window.Invalidate()
 	}
 	label := controlPanelTabLabel(tabName, compact)
-	return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	padX := unit.Dp(10)
+	padY := unit.Dp(8)
+	if compact {
+		padX = unit.Dp(9)
+		padY = unit.Dp(7)
+	}
+	return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return state.UI.ControlPanelTabs[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
@@ -367,8 +374,8 @@ func layoutControlPanelTab(gtx layout.Context, window *app.Window, theme *materi
 					return layout.Dimensions{Size: sz}
 				}),
 				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Caption(theme, label)
+					return layout.Inset{Top: padY, Bottom: padY, Left: padX, Right: padX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := newCaption(theme, label)
 						lbl.Color = txtCol
 						lbl.Font.Weight = font.Bold
 						lbl.TextSize = unit.Sp(11)
@@ -382,7 +389,7 @@ func layoutControlPanelTab(gtx layout.Context, window *app.Window, theme *materi
 }
 
 func layoutControlPanelTabs(gtx layout.Context, window *app.Window, theme *material.Theme, state *AppState, tabs []string, compact bool) layout.Dimensions {
-	// Rigid chips (not Flexed) so long labels like „Dostawcy” never wrap into a tall tower.
+	// Rigid chips (not Flexed) so labels stay on one clean line without ellipsis truncation.
 	buildTab := func(idx int, tabName string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layoutControlPanelTab(gtx, window, theme, state, idx, tabName, compact)
@@ -400,10 +407,12 @@ func layoutControlPanelTabs(gtx layout.Context, window *app.Window, theme *mater
 	if !compact {
 		return wrapRow(0, len(tabs))
 	}
+	// Row 1: Cost Management + Geo (fits even on 320dp phones with full titles)
+	// Row 2: Scraper + Providers + Debug
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return wrapRow(0, 3) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return wrapRow(0, 2) }),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return wrapRow(3, len(tabs)) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return wrapRow(2, len(tabs)) }),
 	)
 }
 
@@ -436,13 +445,13 @@ func finOpsCategoryLabel(lang, key string) string {
 func layoutFinOpsTab(gtx layout.Context, theme *material.Theme, finOps FinOpsStatus, lang string) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.H4(theme, formatFinOpsUSD(finOps.DailySpendUSD))
-			lbl.Color = color.NRGBA{R: 100, G: 100, B: 100, A: 255}
+			lbl := newH4(theme, formatFinOpsUSD(finOps.DailySpendUSD))
+			lbl.Color = AppColors.Accent1
 			lbl.Font.Weight = font.Bold
 			return lbl.Layout(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Caption(theme, GetTranslation(lang, "cp_burn_rate"))
+			lbl := newCaption(theme, GetTranslation(lang, "cp_burn_rate"))
 			lbl.Color = color.NRGBA{R: 150, G: 150, B: 160, A: 255}
 			return lbl.Layout(gtx)
 		}),
@@ -460,7 +469,7 @@ func layoutFinOpsTab(gtx layout.Context, theme *material.Theme, finOps FinOpsSta
 				GetTranslation(lang, "cp_server_time"), t,
 				GetTranslation(lang, "cp_governance"), finOps.IsActive,
 				GetTranslation(lang, "cp_breaker"), statusText)
-			lbl := material.Body2(theme, details)
+			lbl := newBody2(theme, details)
 			lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 			return lbl.Layout(gtx)
 		}),
@@ -471,7 +480,7 @@ func layoutFinOpsTab(gtx layout.Context, theme *material.Theme, finOps FinOpsSta
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Caption(theme, GetTranslation(lang, "cp_focus_categories"))
+					lbl := newCaption(theme, GetTranslation(lang, "cp_focus_categories"))
 					lbl.Color = color.NRGBA{R: 0, G: 220, B: 150, A: 255}
 					lbl.Font.Weight = font.Bold
 					return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, lbl.Layout)
@@ -486,12 +495,12 @@ func layoutFinOpsTab(gtx layout.Context, theme *material.Theme, finOps FinOpsSta
 							widgets = append(widgets, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										lbl := material.Body2(theme, cat)
+										lbl := newBody2(theme, cat)
 										lbl.Color = color.NRGBA{R: 180, G: 180, B: 190, A: 255}
 										return lbl.Layout(gtx)
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										lbl := material.Body2(theme, cost)
+										lbl := newBody2(theme, cost)
 										lbl.Color = color.NRGBA{R: 250, G: 250, B: 250, A: 255}
 										return lbl.Layout(gtx)
 									}),
@@ -504,6 +513,10 @@ func layoutFinOpsTab(gtx layout.Context, theme *material.Theme, finOps FinOpsSta
 				}),
 			)
 		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(18)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutOpenCostSection(gtx, theme, finOps)
+		}),
 	)
 }
 
@@ -512,14 +525,14 @@ func layoutScraperTab(gtx layout.Context, theme *material.Theme, state *AppState
 	_ = window
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Caption(theme, GetTranslation(lang, "cp_scraper_config"))
+			lbl := newCaption(theme, GetTranslation(lang, "cp_scraper_config"))
 			lbl.Color = color.NRGBA{R: 0, G: 220, B: 150, A: 255}
 			lbl.Font.Weight = font.Bold
 			return lbl.Layout(gtx)
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(theme, GetTranslation(lang, "cp_scraper_server_side"))
+			lbl := newBody2(theme, GetTranslation(lang, "cp_scraper_server_side"))
 			lbl.Color = color.NRGBA{R: 180, G: 180, B: 190, A: 255}
 			return lbl.Layout(gtx)
 		}),
@@ -530,7 +543,7 @@ func layoutProvidersTab(gtx layout.Context, theme *material.Theme, state *AppSta
 	finOps := state.FinOpsSnapshot()
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Caption(theme, GetTranslation(lang, "cp_provider_mgmt"))
+			lbl := newCaption(theme, GetTranslation(lang, "cp_provider_mgmt"))
 			lbl.Color = color.NRGBA{R: 0, G: 220, B: 150, A: 255}
 			lbl.Font.Weight = font.Bold
 			return lbl.Layout(gtx)
@@ -538,11 +551,11 @@ func layoutProvidersTab(gtx layout.Context, theme *material.Theme, state *AppSta
 		layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(finOps.BlockedProviders) == 0 {
-				lbl := material.Body2(theme, GetTranslation(lang, "cp_providers_healthy"))
+				lbl := newBody2(theme, GetTranslation(lang, "cp_providers_healthy"))
 				lbl.Color = color.NRGBA{R: 100, G: 200, B: 100, A: 255}
 				return lbl.Layout(gtx)
 			}
-			lbl := material.Body2(theme, GetTranslation(lang, "cp_providers_blocked"))
+			lbl := newBody2(theme, GetTranslation(lang, "cp_providers_blocked"))
 			lbl.Color = color.NRGBA{R: 200, G: 100, B: 100, A: 255}
 			return lbl.Layout(gtx)
 		}),
@@ -552,7 +565,7 @@ func layoutProvidersTab(gtx layout.Context, theme *material.Theme, state *AppSta
 				prov := p
 				items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(theme, "• "+prov)
+						lbl := newBody2(theme, "• "+prov)
 						lbl.Color = color.NRGBA{R: 255, G: 150, B: 150, A: 255}
 						return lbl.Layout(gtx)
 					})
@@ -564,20 +577,86 @@ func layoutProvidersTab(gtx layout.Context, theme *material.Theme, state *AppSta
 }
 
 func layoutGeoTab(gtx layout.Context, theme *material.Theme, state *AppState, window *app.Window, lang string) layout.Dimensions {
-	_ = window
 	applyGeoRadiusFromEditor(state)
+	state.UI.HomeCityEditor.SingleLine = true
+	state.UI.HomeCityEditor.Submit = true
+	for {
+		e, ok := state.UI.HomeCityEditor.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, isSubmit := e.(widget.SubmitEvent); isSubmit {
+			SetHomeCityAsync(window, state, state.UI.HomeCityEditor.Text())
+		}
+	}
+	if state.UI.HomeCitySaveBtn.Clicked(gtx) {
+		SetHomeCityAsync(window, state, state.UI.HomeCityEditor.Text())
+	}
+
+	locSummary := "Not set"
+	if state.UI.UserLocation.Latitude != 0 || state.UI.UserLocation.Longitude != 0 {
+		if state.UI.UserLocation.IsApproximate {
+			locSummary = fmt.Sprintf("IP approx (%.4f, %.4f) — set your city for exact km", state.UI.UserLocation.Latitude, state.UI.UserLocation.Longitude)
+		} else if state.UI.UserLocation.Label != "" {
+			locSummary = fmt.Sprintf("%s (%.4f, %.4f)", state.UI.UserLocation.Label, state.UI.UserLocation.Latitude, state.UI.UserLocation.Longitude)
+		} else {
+			locSummary = fmt.Sprintf("GPS (%.4f, %.4f)", state.UI.UserLocation.Latitude, state.UI.UserLocation.Longitude)
+		}
+	}
+
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Caption(theme, GetTranslation(lang, "cp_geo_settings"))
+			lbl := newCaption(theme, GetTranslation(lang, "cp_geo_settings"))
 			lbl.Color = color.NRGBA{R: 0, G: 220, B: 150, A: 255}
 			lbl.Font.Weight = font.Bold
 			return lbl.Layout(gtx)
 		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(theme, GetTranslation(lang, "cp_search_radius"))
+					lbl := newBody2(theme, "Home city:")
+					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
+					return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, lbl.Layout)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					bg := color.NRGBA{R: 32, G: 35, B: 44, A: 255}
+					paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: image.Point{X: gtx.Constraints.Max.X, Y: gtx.Dp(unit.Dp(32))}}, gtx.Dp(6)).Op(gtx.Ops))
+					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						e := material.Editor(theme, &state.UI.HomeCityEditor, "e.g. Stalowa Wola")
+						e.Color = color.NRGBA{R: 250, G: 250, B: 250, A: 255}
+						e.HintColor = color.NRGBA{R: 120, G: 126, B: 140, A: 255}
+						return e.Layout(gtx)
+					})
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					b := material.Button(theme, &state.UI.HomeCitySaveBtn, "Save")
+					b.Background = AppColors.Accent1
+					b.Color = color.NRGBA{R: 17, G: 19, B: 24, A: 255}
+					b.Font.Weight = font.Bold
+					b.TextSize = unit.Sp(11)
+					b.CornerRadius = unit.Dp(6)
+					b.Inset = layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}
+					return b.Layout(gtx)
+				}),
+			)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			status := locSummary
+			if state.UI.HomeCityStatus != "" {
+				status = state.UI.HomeCityStatus
+			}
+			lbl := newCaption(theme, status)
+			lbl.Color = color.NRGBA{R: 155, G: 162, B: 178, A: 255}
+			return lbl.Layout(gtx)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := newBody2(theme, GetTranslation(lang, "cp_search_radius"))
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					return lbl.Layout(gtx)
 				}),
@@ -594,12 +673,12 @@ func layoutGeoTab(gtx layout.Context, theme *material.Theme, state *AppState, wi
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(theme, GetTranslation(lang, "cp_map_tiles"))
+					lbl := newBody2(theme, GetTranslation(lang, "cp_map_tiles"))
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					return lbl.Layout(gtx)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Caption(theme, GetTranslation(lang, "cp_map_tiles_hint"))
+					lbl := newCaption(theme, GetTranslation(lang, "cp_map_tiles_hint"))
 					lbl.Color = color.NRGBA{R: 140, G: 140, B: 150, A: 255}
 					return lbl.Layout(gtx)
 				}),
@@ -611,7 +690,7 @@ func layoutGeoTab(gtx layout.Context, theme *material.Theme, state *AppState, wi
 func layoutDebugTab(gtx layout.Context, theme *material.Theme, state *AppState, lang string) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Caption(theme, GetTranslation(lang, "cp_debug_console"))
+			lbl := newCaption(theme, GetTranslation(lang, "cp_debug_console"))
 			lbl.Color = color.NRGBA{R: 0, G: 220, B: 150, A: 255}
 			lbl.Font.Weight = font.Bold
 			return lbl.Layout(gtx)
@@ -620,25 +699,25 @@ func layoutDebugTab(gtx layout.Context, theme *material.Theme, state *AppState, 
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(theme, fmt.Sprintf("%s: %s", GetTranslation(lang, "cp_dbg_language"), state.UI.Language))
+					lbl := newBody2(theme, fmt.Sprintf("%s: %s", GetTranslation(lang, "cp_dbg_language"), state.UI.Language))
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					return lbl.Layout(gtx)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(theme, fmt.Sprintf("%s: %s", GetTranslation(lang, "cp_dbg_currency"), state.UI.Currency))
+					lbl := newBody2(theme, fmt.Sprintf("%s: %s", GetTranslation(lang, "cp_dbg_currency"), state.UI.Currency))
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					return lbl.Layout(gtx)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(theme, fmt.Sprintf("%s: %v", GetTranslation(lang, "cp_dbg_light"), state.UI.LightMode))
+					lbl := newBody2(theme, fmt.Sprintf("%s: %v", GetTranslation(lang, "cp_dbg_light"), state.UI.LightMode))
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					return lbl.Layout(gtx)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(theme, fmt.Sprintf("%s: %v", GetTranslation(lang, "cp_dbg_finops"), state.UI.IsFinOpsDashboardOpen))
+					lbl := newBody2(theme, fmt.Sprintf("%s: %v", GetTranslation(lang, "cp_dbg_finops"), state.UI.IsFinOpsDashboardOpen))
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					return lbl.Layout(gtx)
 				}),
@@ -648,7 +727,7 @@ func layoutDebugTab(gtx layout.Context, theme *material.Theme, state *AppState, 
 					if state.IsConnected.Load() {
 						status = GetTranslation(lang, "cp_dbg_connected")
 					}
-					lbl := material.Body2(theme, fmt.Sprintf("%s: %s", GetTranslation(lang, "cp_dbg_backend"), status))
+					lbl := newBody2(theme, fmt.Sprintf("%s: %s", GetTranslation(lang, "cp_dbg_backend"), status))
 					lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 					return lbl.Layout(gtx)
 				}),
@@ -978,14 +1057,14 @@ func LayoutRightPanel(gtx layout.Context, window *app.Window, theme *material.Th
 		gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					h := material.H6(theme, GetTranslation(state.UI.Language, "ai_title"))
+					h := newH6(theme, GetTranslation(state.UI.Language, "ai_title"))
 					h.Color = AppColors.Accent1
 					h.Font.Weight = font.Bold
 					return h.Layout(gtx)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					txt := material.Caption(theme, GetTranslation(state.UI.Language, "ai_subtitle"))
+					txt := newCaption(theme, GetTranslation(state.UI.Language, "ai_subtitle"))
 					txt.Color = color.NRGBA{R: 100, G: 100, B: 110, A: 255}
 					return txt.Layout(gtx)
 				}),
@@ -1006,12 +1085,12 @@ func layoutInsightRow(gtx layout.Context, theme *material.Theme, state *AppState
 	return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := material.Caption(theme, label)
+				l := newCaption(theme, label)
 				l.Color = muted
 				return l.Layout(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				v := material.Body2(theme, value)
+				v := newBody2(theme, value)
 				v.Color = insightValueColor(state, accent)
 				v.Font.Weight = font.Bold
 				return v.Layout(gtx)
@@ -1077,7 +1156,7 @@ func layoutAnalysisInsights(gtx layout.Context, theme *material.Theme, state *Ap
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			h := material.Caption(theme, GetTranslation(lang, "insight_title"))
+			h := newCaption(theme, GetTranslation(lang, "insight_title"))
 			h.Color = AppColors.Accent1
 			h.Font.Weight = font.Bold
 			return h.Layout(gtx)
@@ -1091,7 +1170,7 @@ func layoutAnalysisInsights(gtx layout.Context, theme *material.Theme, state *Ap
 		row(fmt.Sprintf(GetTranslation(lang, "insight_hist_points"), days), fmt.Sprintf("%d", histN), false),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			coverageLbl := material.Caption(theme, coverage)
+			coverageLbl := newCaption(theme, coverage)
 			coverageLbl.Color = muted
 			coverageLbl.MaxLines = 4
 			return coverageLbl.Layout(gtx)
@@ -1176,7 +1255,7 @@ func layoutChartSection(gtx layout.Context, window *app.Window, theme *material.
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						// Currency Pair Label
 						pair := fmt.Sprintf("%s/PLN   ", state.UI.Currency)
-						lbl := material.Caption(theme, pair)
+						lbl := newCaption(theme, pair)
 						lbl.Color = AppColors.Text
 						lbl.Font.Weight = font.Bold
 						lbl.TextSize = unit.Sp(11)
@@ -1460,20 +1539,21 @@ func layoutToggleButton(gtx layout.Context, theme *material.Theme, btn *widget.C
 	}
 
 	b := material.Button(theme, btn, text)
-	b.TextSize = unit.Sp(10)
-	b.Inset = layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}
-	b.CornerRadius = unit.Dp(4)
+	b.TextSize = unit.Sp(11)
+	b.Font.Weight = font.Bold
+	b.Inset = layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}
+	b.CornerRadius = unit.Dp(6)
 
 	if active {
 		b.Background = AppColors.Accent1
-		b.Color = color.NRGBA{R: 0, G: 0, B: 0, A: 255}
+		b.Color = color.NRGBA{R: 17, G: 19, B: 24, A: 255}
 	} else {
 		if AppColors.Background.R > 200 { // Light Mode
-			b.Background = color.NRGBA{R: 230, G: 230, B: 235, A: 255}
-			b.Color = color.NRGBA{R: 60, G: 60, B: 70, A: 255}
+			b.Background = color.NRGBA{R: 230, G: 234, B: 242, A: 255}
+			b.Color = color.NRGBA{R: 40, G: 48, B: 64, A: 255}
 		} else { // Dark Mode
-			b.Background = color.NRGBA{R: 35, G: 35, B: 40, A: 255}
-			b.Color = color.NRGBA{R: 180, G: 180, B: 190, A: 255}
+			b.Background = color.NRGBA{R: 38, G: 41, B: 52, A: 255}
+			b.Color = color.NRGBA{R: 215, G: 220, B: 232, A: 255}
 		}
 	}
 
@@ -1686,7 +1766,7 @@ func LayoutVerticalCurrencyBar(
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(15), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Caption(theme, GetTranslation(state.UI.Language, "sidebar_currency_label"))
+					lbl := newCaption(theme, GetTranslation(state.UI.Language, "sidebar_currency_label"))
 					lbl.Color = color.NRGBA{R: 100, G: 100, B: 110, A: 255}
 					lbl.TextSize = unit.Sp(10)
 					return lbl.Layout(gtx)
@@ -1815,7 +1895,7 @@ func layoutCurrencyItem(gtx layout.Context, theme *material.Theme, state *AppSta
 					// Content
 					return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(theme, currency)
+							lbl := newBody2(theme, currency)
 							lbl.Color = txtColor
 							lbl.Font.Weight = font.Bold
 							lbl.TextSize = unit.Sp(13)
@@ -1872,7 +1952,7 @@ func layoutCantorSelection(gtx layout.Context, window *app.Window, theme *materi
 			if len(filteredIDs) == 0 {
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(20)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						msg := material.Body1(theme, GetTranslation(state.UI.Language, "no_cantor_found"))
+						msg := newBody1(theme, GetTranslation(state.UI.Language, "no_cantor_found"))
 						msg.Color = color.NRGBA{R: 100, G: 100, B: 110, A: 255}
 						return msg.Layout(gtx)
 					})
@@ -1914,7 +1994,7 @@ func layoutSortBar(gtx layout.Context, window *app.Window, theme *material.Theme
 				// Keep sort chips in a wrapping-safe horizontal strip; never starve the delete button.
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Caption(theme, GetTranslation(state.UI.Language, "sort_label"))
+						lbl := newCaption(theme, GetTranslation(state.UI.Language, "sort_label"))
 						lbl.Color = applyAlpha(AppColors.Text, 150)
 						return lbl.Layout(gtx)
 					}),
@@ -1959,14 +2039,18 @@ func layoutSortBar(gtx layout.Context, window *app.Window, theme *material.Theme
 						return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 							layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 								sz := gtx.Constraints.Min
-								bg := color.NRGBA{R: 160, G: 40, B: 40, A: 220}
+								bg := color.NRGBA{R: 210, G: 48, B: 48, A: 255}
+								if state.UI.DeleteAllButton.Hovered() {
+									bg = color.NRGBA{R: 230, G: 58, B: 58, A: 255}
+								}
 								paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(6)).Op(gtx.Ops))
 								return layout.Dimensions{Size: sz}
 							}),
 							layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									lbl := material.Caption(theme, label)
+									lbl := newCaption(theme, label)
 									lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+									lbl.Font.Weight = font.Bold
 									lbl.TextSize = unit.Sp(11)
 									lbl.MaxLines = 1
 									return lbl.Layout(gtx)
@@ -2198,7 +2282,7 @@ func layoutMoverNotch(gtx layout.Context, theme *material.Theme, name string, ch
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Caption(theme, name)
+						lbl := newCaption(theme, name)
 						lbl.Color = color.NRGBA{R: 200, G: 200, B: 210, A: 255}
 						if AppColors.Background.R > 200 {
 							lbl.Color = AppColors.Text
@@ -2213,7 +2297,7 @@ func layoutMoverNotch(gtx layout.Context, theme *material.Theme, name string, ch
 
 						return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							txt := fmt.Sprintf("%+.2f%%", change)
-							val := material.Caption(theme, txt)
+							val := newCaption(theme, txt)
 							val.Color = col
 							val.Font.Weight = font.Bold
 							val.TextSize = unit.Sp(11)
@@ -2406,17 +2490,25 @@ func compareDistanceSnapshot(state *AppState, latA, lonA, latB, lonB float64) (b
 }
 
 func distanceOrigin(state *AppState) (lat, lon float64, ok bool) {
-	// Always measure distance from the user's actual location (GPS / GIX_DEV_COORDS / IP) when available,
-	// so searching another city (e.g. Warszawa while in Stalowa Wola) shows the real ~195 km distance from the user.
-	ulat, ulon := NormalizeLatLon(state.UI.UserLocation.Latitude, state.UI.UserLocation.Longitude)
-	if ulat != 0 || ulon != 0 {
-		return ulat, ulon, true
-	}
-	// Fallback when user location is completely unknown: distance from searched city center.
+	// If the user explicitly searched a city and we only have coarse IP geolocation
+	// (Polish ISP exit nodes can be 200-500 km away), measure from the searched city center
+	// so cantors inside the searched city show realistic local distances instead of e.g. 496 km.
 	flat, flon := NormalizeLatLon(state.UI.MapFocus.CityLat, state.UI.MapFocus.CityLon)
 	if flat == 0 && flon == 0 {
 		flat, flon = NormalizeLatLon(state.UI.MapFocus.Latitude, state.UI.MapFocus.Longitude)
 	}
+	if state.UI.UserLocation.IsApproximate && state.UI.MapFocus.CityName != "" && (flat != 0 || flon != 0) {
+		return flat, flon, true
+	}
+
+	// Precise user location (GPS / GIX_DEV_COORDS): measure real distance from the user
+	// even when browsing another city (e.g. Warszawa while in Stalowa Wola ≈ 195 km).
+	ulat, ulon := NormalizeLatLon(state.UI.UserLocation.Latitude, state.UI.UserLocation.Longitude)
+	if ulat != 0 || ulon != 0 {
+		return ulat, ulon, true
+	}
+
+	// Fallback when user location is completely unknown: distance from searched city center.
 	if state.UI.MapFocus.CityName != "" && (flat != 0 || flon != 0) {
 		return flat, flon, true
 	}
@@ -2539,10 +2631,6 @@ func layoutCantorItem(
 	buyVal, sellVal, spreadVal, buyColor, sellColor, change, bestBuy, bestSell := getCantorDisplayData(state, entry, cfg.BestBuy, cfg.BestSell)
 	buyColor.A = alpha
 	sellColor.A = alpha
-	if bestBuy || bestSell {
-		// Keep the best-rate pulse animating while visible.
-		window.Invalidate()
-	}
 
 	handleCantorHover(window, state, cantor, cantorKey, displayName)
 	handleCantorClick(gtx, window, state, config, cantorKey, cantor)
@@ -2551,12 +2639,16 @@ func layoutCantorItem(
 	isSelected := state.UI.SelectedCantor == cantorKey
 	pending := !hasUsableCantorRates(state, cantorKey)
 	if pending {
-		// Soft breath — keep the frame invalidating while quotes are missing.
-		window.Invalidate()
-		breath := float32(0.55 + 0.45*math.Sin(float64(gtx.Now.UnixNano())/1e9*1.6))
-		dim := uint8(100 + breath*90)
-		buyColor.A = min(buyColor.A, dim)
-		sellColor.A = min(sellColor.A, dim)
+		if runtime.GOOS != "js" {
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(120 * time.Millisecond)})
+			breath := float32(0.55 + 0.45*math.Sin(float64(gtx.Now.UnixNano())/1e9*1.6))
+			dim := uint8(100 + breath*90)
+			buyColor.A = min(buyColor.A, dim)
+			sellColor.A = min(sellColor.A, dim)
+		} else {
+			buyColor.A = min(buyColor.A, 150)
+			sellColor.A = min(sellColor.A, 150)
+		}
 	}
 	return renderCantorItem(gtx, window, theme, state, config, CantorItemArgs{
 		Cantor:        cantor,
@@ -2611,16 +2703,26 @@ func updateHoverInfoForCantor(window *app.Window, state *AppState, cantor *Canto
 	address := getCantorAddress(state, cantor, cantorKey)
 	distance := ""
 	if d, ok := cantorDistanceKm(state, cantor); ok {
-		distance = fmt.Sprintf("%.1f km", d)
+		switch {
+		case state.UI.UserLocation.IsApproximate && state.UI.MapFocus.CityName != "":
+			distance = fmt.Sprintf("%.1f km · %s", d, state.UI.MapFocus.CityName)
+		case state.UI.UserLocation.IsApproximate:
+			distance = fmt.Sprintf("~%.1f km", d)
+		default:
+			distance = fmt.Sprintf("%.1f km", d)
+		}
 	}
 
-	state.UI.HoverInfo = HoverInfo{
+	next := HoverInfo{
 		Active:   true,
 		Title:    displayName,
 		Subtitle: address,
 		Extra:    distance,
 	}
-	window.Invalidate()
+	if state.UI.HoverInfo != next {
+		state.UI.HoverInfo = next
+		window.Invalidate()
+	}
 }
 
 // cantorDistanceKm — city focus while browsing a search; otherwise user GPS/IP.
@@ -2825,7 +2927,7 @@ func renderCantorRowContent(gtx layout.Context, window *app.Window, theme *mater
 					title = args.DisplayName + "  ·  " + hint
 				}
 			}
-			lbl := material.Body1(theme, title)
+			lbl := newBody1(theme, title)
 			lbl.Color = nameColor
 			if args.IsMobile {
 				lbl.TextSize = unit.Sp(14)
@@ -2947,7 +3049,7 @@ func layoutMarketValueLabel(gtx layout.Context, theme *material.Theme, args Mark
 	if args.Label == "" {
 		return layout.Dimensions{}
 	}
-	l := material.Caption(theme, args.Label)
+	l := newCaption(theme, args.Label)
 	l.Color = color.NRGBA{R: 100, G: 100, B: 110, A: 255}
 	if args.PulseBest {
 		l.Color = applyAlpha(pulseHue, 180)
@@ -2985,7 +3087,7 @@ func layoutMarketValueChange(gtx layout.Context, theme *material.Theme, args Mar
 		col = AppColors.Error
 	}
 
-	c := material.Caption(theme, args.DisplayChange)
+	c := newCaption(theme, args.DisplayChange)
 	c.Color = col
 	c.TextSize = unit.Sp(9)
 	if args.IsMobile {
@@ -3026,7 +3128,7 @@ func layoutMarketValue(gtx layout.Context, theme *material.Theme, args MarketVal
 								Top: unit.Dp(1), Bottom: unit.Dp(1),
 								Left: unit.Dp(3), Right: unit.Dp(3),
 							}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								v := material.Body2(theme, args.Value)
+								v := newBody2(theme, args.Value)
 								v.Color = valColor
 								v.TextSize = valSize
 								v.Font.Typeface = "Kanit"
@@ -3181,7 +3283,7 @@ func renderHeaderMainSection(gtx layout.Context, window *app.Window, theme *mate
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					h2 := material.H5(theme, GetTranslation(state.UI.Language, "market_title"))
+					h2 := newH5(theme, GetTranslation(state.UI.Language, "market_title"))
 					h2.Color = AppColors.Text
 					h2.Font.Weight = font.Bold
 					return h2.Layout(gtx)
@@ -3192,7 +3294,7 @@ func renderHeaderMainSection(gtx layout.Context, window *app.Window, theme *mate
 				}),
 				layout.Flexed(1, layout.Spacer{}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layoutFinOpsButton(gtx, window, state)
+					return layoutFinOpsButton(gtx, window, theme, state)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return renderHeaderSearchToggle(gtx, window, state)
@@ -3200,7 +3302,7 @@ func renderHeaderMainSection(gtx layout.Context, window *app.Window, theme *mate
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			caption := material.Caption(theme, GetTranslation(state.UI.Language, "market_subtitle"))
+			caption := newCaption(theme, GetTranslation(state.UI.Language, "market_subtitle"))
 			caption.Color = color.NRGBA{R: 150, G: 150, B: 150, A: 255}
 			return caption.Layout(gtx)
 		}),
@@ -3230,9 +3332,9 @@ func finOpsButtonBackground(state *AppState, blocked bool) color.NRGBA {
 	return bgCol
 }
 
-// layoutFinOpsButtonContent renders the lock icon (compact) or the bold label inside the button.
-func layoutFinOpsButtonContent(gtx layout.Context, compact bool, iconCol color.NRGBA, label string) layout.Dimensions {
-	pad := layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}
+// layoutFinOpsButtonContent renders the control panel sliders icon (compact) or icon + bold label (desktop).
+func layoutFinOpsButtonContent(gtx layout.Context, theme *material.Theme, compact bool, iconCol color.NRGBA, label string) layout.Dimensions {
+	pad := layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(10), Right: unit.Dp(10)}
 	if compact {
 		pad = layout.UniformInset(unit.Dp(8))
 	}
@@ -3240,18 +3342,25 @@ func layoutFinOpsButtonContent(gtx layout.Context, compact bool, iconCol color.N
 		if compact {
 			return DrawIconLock(gtx, iconCol)
 		}
-		shaper := text.NewShaper(text.WithCollection(nil))
-		macro := op.Record(gtx.Ops)
-		dims := widget.Label{Alignment: text.Middle}.Layout(gtx, shaper, font.Font{Weight: font.Bold}, unit.Sp(12), label, op.CallOp{})
-		call := macro.Stop()
-		paint.ColorOp{Color: iconCol}.Add(gtx.Ops)
-		call.Add(gtx.Ops)
-		return dims
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return DrawIconLock(gtx, iconCol)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := newCaption(theme, label)
+				lbl.Color = iconCol
+				lbl.Font.Weight = font.Bold
+				lbl.TextSize = unit.Sp(12)
+				lbl.MaxLines = 1
+				return lbl.Layout(gtx)
+			}),
+		)
 	})
 }
 
 // layoutFinOpsButton opens Control Panel (desktop rail / mobile overlay).
-func layoutFinOpsButton(gtx layout.Context, window *app.Window, state *AppState) layout.Dimensions {
+func layoutFinOpsButton(gtx layout.Context, window *app.Window, theme *material.Theme, state *AppState) layout.Dimensions {
 	// When panel is open, the in-panel close control owns FinOpsBtn to avoid double-toggle.
 	if state.UI.IsFinOpsDashboardOpen {
 		return layout.Dimensions{}
@@ -3282,7 +3391,7 @@ func layoutFinOpsButton(gtx layout.Context, window *app.Window, state *AppState)
 					return layout.Dimensions{Size: sz}
 				}),
 				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					return layoutFinOpsButtonContent(gtx, compact, iconCol, label)
+					return layoutFinOpsButtonContent(gtx, theme, compact, iconCol, label)
 				}),
 			)
 		})
@@ -3314,8 +3423,6 @@ func layoutMobileMenuButton(gtx layout.Context, window *app.Window, state *AppSt
 // layoutStatusIndicator renders the connection status dot and handles its tooltip.
 func layoutStatusIndicator(gtx layout.Context, window *app.Window, state *AppState) layout.Dimensions {
 	isConnected := state.IsConnected.Load()
-	t := float64(time.Now().UnixMilli()) / 500.0
-	alpha := (math.Sin(t) + 1.0) / 2.0
 
 	col := color.NRGBA{R: 100, G: 100, B: 110, A: 255} // Default Gray
 	statusTitle := "Offline"
@@ -3323,21 +3430,23 @@ func layoutStatusIndicator(gtx layout.Context, window *app.Window, state *AppSta
 
 	if isConnected {
 		col = AppColors.Success
-		col.A = uint8(150 + (105 * alpha))
+		col.A = 235
 		statusTitle = "Live"
 		statusDesc = GetTranslation(state.UI.Language, "status_live_desc")
-		window.Invalidate()
 	}
 
-	// Status Tooltip logic
+	// Status Tooltip logic (only invalidate on actual hover change)
 	if state.UI.StatusClickable.Hovered() {
-		state.UI.HoverInfo = HoverInfo{
+		next := HoverInfo{
 			Active:   true,
 			Title:    statusTitle,
 			Subtitle: statusDesc,
-			Extra:    "dRPC",
+			Extra:    "Live",
 		}
-		window.Invalidate()
+		if state.UI.HoverInfo != next {
+			state.UI.HoverInfo = next
+			window.Invalidate()
+		}
 	}
 
 	sz := gtx.Dp(8)
@@ -3468,19 +3577,11 @@ func layoutSearchActionButton(gtx layout.Context, window *app.Window, theme *mat
 
 	btn := material.Button(theme, click, btnText)
 	btn.Background = AppColors.Accent1
-	btn.Color = color.NRGBA{R: 0, G: 0, B: 0, A: 255}
-	if state.UI.LightMode {
-		btn.Background = AppColors.Accent1
-		btn.Color = color.NRGBA{R: 20, G: 20, B: 25, A: 255}
-	}
+	btn.Color = color.NRGBA{R: 17, G: 19, B: 24, A: 255}
+	btn.Font.Weight = font.Bold
 	btn.CornerRadius = unit.Dp(8)
 	btn.Inset = layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(16), Right: unit.Dp(16)}
 	btn.TextSize = unit.Sp(14)
-
-	if !searchMode && state.UI.UserLocation.Active {
-		btn.Background = AppColors.Accent1
-		btn.Color = color.NRGBA{R: 0, G: 0, B: 0, A: 255}
-	}
 	return btn.Layout(gtx)
 }
 
@@ -3550,12 +3651,13 @@ func handleLocateClick(gtx layout.Context, window *app.Window, state *AppState, 
 	}
 	if !state.UI.UserLocation.Active {
 		go func() {
-			lat, lon, err := FetchUserLocation()
+			lat, lon, approx, err := FetchUserLocationWithSource()
 			if err != nil || (lat == 0 && lon == 0) {
 				return
 			}
 			// Locate is for sort/distance only — no radius filter that hides the list.
 			ApplyUserLocation(state, lat, lon, 0)
+			state.UI.UserLocation.IsApproximate = approx
 			state.UI.SortMode = "DIST"
 			state.UI.FilteredIDs = nil
 			window.Invalidate()
@@ -3651,37 +3753,28 @@ func modalMaxSize(gtx layout.Context, state *AppState) (int, int) {
 	return width, height
 }
 
-// layoutModalFrame draws the modal gradient background, border and content.
-func layoutModalFrame(gtx layout.Context, content layout.Widget) layout.Dimensions {
+// layoutModalFrame draws a clean, consistent solid modal surface, subtle border, and content.
+func layoutModalFrame(gtx layout.Context, light bool, content layout.Widget) layout.Dimensions {
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			rect := image.Rectangle{Max: gtx.Constraints.Max}
-			rr := gtx.Dp(10)
-			stack := clip.UniformRRect(rect, rr).Op(gtx.Ops).Push(gtx.Ops)
-
-			// Gradient Background
-			c1, c2 := AppColors.Dark, AppColors.Background
-			c1.A, c2.A = 255, 255
-			paint.LinearGradientOp{
-				Stop1:  f32.Point{X: 0, Y: 0},
-				Stop2:  f32.Point{X: 0, Y: float32(rect.Max.Y)},
-				Color1: c1,
-				Color2: c2,
-			}.Add(gtx.Ops)
-			paint.PaintOp{}.Add(gtx.Ops)
-
-			stack.Pop()
+			rr := gtx.Dp(14)
+			paint.FillShape(gtx.Ops, modalSurfaceColor(light), clip.UniformRRect(rect, rr).Op(gtx.Ops))
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			return widget.Border{Color: AppColors.Accent1Dark,
-				Width: unit.Dp(2), CornerRadius: unit.Dp(10)}.Layout(
+			borderCol := color.NRGBA{R: 255, G: 190, B: 20, A: 95}
+			if light {
+				borderCol = color.NRGBA{R: 185, G: 125, B: 0, A: 110}
+			}
+			return widget.Border{Color: borderCol,
+				Width: unit.Dp(1), CornerRadius: unit.Dp(14)}.Layout(
 				gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Dimensions{Size: gtx.Constraints.Max}
 				})
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(unit.Dp(12)).Layout(gtx, content)
+			return layout.UniformInset(unit.Dp(14)).Layout(gtx, content)
 		}),
 	)
 }
@@ -3690,7 +3783,7 @@ func layoutModalFrame(gtx layout.Context, content layout.Widget) layout.Dimensio
 func ModalOverlay(
 	gtx layout.Context, window *app.Window,
 	state *AppState, content layout.Widget) layout.Dimensions {
-	paint.Fill(gtx.Ops, color.NRGBA{A: 210})
+	paint.Fill(gtx.Ops, color.NRGBA{A: 200})
 	if state.UI.ModalClick.Clicked(gtx) {
 		state.UI.ModalOpen = ""
 		window.Invalidate()
@@ -3705,68 +3798,57 @@ func ModalOverlay(
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			return layout.UniformInset(unit.Dp(20)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.X, gtx.Constraints.Max.Y = modalMaxSize(gtx, state)
-				return layoutModalFrame(gtx, content)
+				return layoutModalFrame(gtx, state.UI.LightMode, content)
 			})
 		}),
 	)
 }
 
-// layoutModalHeader creates a modal header with a title and a close button, styled according to the provided theme and state.
+// layoutModalHeader creates a modal header with a title on the left and a close button aligned to the right.
 func layoutModalHeader(window *app.Window, theme *material.Theme, title string, state *AppState) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				h6 := material.H6(theme, title)
+				h6 := newH6(theme, title)
 				h6.Color = AppColors.Title
-				return layout.Inset{Left: unit.Dp(16), Top: unit.Dp(16), Bottom: unit.Dp(10)}.Layout(gtx, h6.Layout)
+				h6.Font.Weight = font.Bold
+				return layout.Inset{Left: unit.Dp(12), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, h6.Layout)
 			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if modalCloseBtn.Clicked(gtx) {
 					state.UI.ModalOpen = ""
 					window.Invalidate()
 				}
-				btn := material.Button(theme, &modalCloseBtn, "x")
+				btn := material.Button(theme, &modalCloseBtn, "×")
 				btn.Background = color.NRGBA{A: 0}
-				btn.Color = AppColors.Text
-				if state.UI.LightMode {
-					btn.Color = color.NRGBA{R: 20, G: 20, B: 20, A: 255}
-				}
-				btn.Inset = layout.UniformInset(unit.Dp(12))
-				btn.TextSize = unit.Sp(18)
-				return layout.Inset{Right: unit.Dp(8), Top: unit.Dp(8)}.Layout(gtx, btn.Layout)
+				btn.Color = AppColors.Secondary
+				btn.Font.Weight = font.Bold
+				btn.Inset = layout.UniformInset(unit.Dp(10))
+				btn.TextSize = unit.Sp(20)
+				return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, btn.Layout)
 			}),
 		)
 	})
 }
 
-// LoadFontCollection loads a collection of font faces from predefined font files and returns them.
+// LoadFontCollection loads a uniform font collection across Linux, macOS, and Windows.
+// Using Kanit-Regular avoids Montserrat-Bold self-intersecting glyph artifacts on GPU backends.
 func LoadFontCollection() ([]font.FontFace, error) {
 	var collection []font.FontFace
 
-	var f1 font.FontFace
-	var err error
-
-	if runtime.GOOS == "linux" {
-		// Use Kanit-Regular instead of Montserrat-Bold on Linux to avoid artifacts
-		f1, err = reading_data.LoadAndParseFont("fonts/Kanit-Regular.ttf")
-	} else {
-		f1, err = reading_data.LoadAndParseFont("fonts/Montserrat-Bold.ttf")
+	if regular, err := reading_data.LoadAndParseFont("fonts/Kanit-Regular.ttf"); err == nil {
+		for _, tf := range []font.Typeface{"Montserrat", "Kanit"} {
+			for _, w := range []font.Weight{font.Normal, font.Medium, font.SemiBold, font.Bold} {
+				f := regular
+				f.Font.Typeface = tf
+				f.Font.Weight = w
+				collection = append(collection, f)
+			}
+		}
 	}
 
-	if err == nil {
-		f1.Font.Typeface = "Montserrat"
-		collection = append(collection, f1)
-	}
-
-	f2, err := reading_data.LoadAndParseFont("fonts/Kanit-Regular.ttf")
-	if err == nil {
-		f2.Font.Typeface = "Kanit"
-		collection = append(collection, f2)
-	}
-
-	f3, err := reading_data.LoadAndParseFont("fonts/NS.ttf")
-	if err == nil {
+	if f3, err := reading_data.LoadAndParseFont("fonts/NS.ttf"); err == nil {
 		f3.Font.Typeface = "Monospace"
 		collection = append(collection, f3)
 	}
@@ -3807,7 +3889,7 @@ func renderNotchContent(gtx layout.Context, theme *material.Theme, info HoverInf
 
 				return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(theme, info.Title)
+						lbl := newBody2(theme, info.Title)
 						lbl.Color = titleCol
 						lbl.Font.Weight = font.Bold
 						lbl.MaxLines = 1
@@ -3818,7 +3900,7 @@ func renderNotchContent(gtx layout.Context, theme *material.Theme, info HoverInf
 						if info.Subtitle == "" {
 							return layout.Dimensions{}
 						}
-						lbl := material.Caption(theme, info.Subtitle)
+						lbl := newCaption(theme, info.Subtitle)
 						lbl.Color = subCol
 						lbl.MaxLines = 1
 						lbl.TextSize = unit.Sp(10)
@@ -3837,10 +3919,10 @@ func renderNotchExtra(gtx layout.Context, theme *material.Theme, extra string, a
 	}
 	return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		m := op.Record(gtx.Ops)
-		lbl := material.Caption(theme, extra)
-		lbl.Color = color.NRGBA{R: 0, G: 0, B: 0, A: uint8(255 * alpha)}
+		lbl := newCaption(theme, extra)
+		lbl.Color = color.NRGBA{R: 17, G: 19, B: 24, A: uint8(255 * alpha)}
 		lbl.Font.Weight = font.Bold
-		lbl.TextSize = unit.Sp(10)
+		lbl.TextSize = unit.Sp(11)
 		d := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, lbl.Layout)
 		c := m.Stop()
 

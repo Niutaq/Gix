@@ -119,9 +119,41 @@ func scanFlowEdges(rows flowRows) ([]flowEdge, float64) {
 	return edges, total
 }
 
-// respondFinOpsFlowFallback answers from provider_unit_costs when focus_cost_records is unavailable.
+// hourlyCostPoint represents one hourly cost bucket for the 24h spend chart.
+type hourlyCostPoint struct {
+	Hour string  `json:"hour"`
+	USD  float64 `json:"usd"`
+}
+
+const finOpsHourlyUnitQuery = `
+			SELECT
+				to_char(date_trunc('hour', time), 'HH24:MI') AS hour_label,
+				COALESCE(SUM(estimated_cost_usd), 0)::float8 AS usd
+			FROM provider_unit_costs
+			WHERE time > NOW() - INTERVAL '24 hours'
+			  AND provider_id NOT LIKE 'opencost:%'
+			GROUP BY date_trunc('hour', time)
+			ORDER BY date_trunc('hour', time) ASC
+		`
+
+func fetchHourlySpend(ctx context.Context, app *infrastructure.AppState) []hourlyCostPoint {
+	rows, err := app.DB.Query(ctx, finOpsHourlyUnitQuery)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := make([]hourlyCostPoint, 0, 24)
+	for rows.Next() {
+		var pt hourlyCostPoint
+		if rows.Scan(&pt.Hour, &pt.USD) == nil {
+			out = append(out, pt)
+		}
+	}
+	return out
+}
+
+// respondFinOpsFlowFallback answers from provider_unit_costs when focus_cost_records is empty or unavailable.
 func respondFinOpsFlowFallback(ctx context.Context, c *gin.Context, app *infrastructure.AppState, queryErr error) {
-	// Table may be empty / missing before first migration — fall back to unit costs.
 	fallback, ferr := app.DB.Query(ctx, finOpsFlowFallbackQuery)
 	if ferr != nil {
 		log.Printf("FinOps flow fallback error: %v", queryErr)
@@ -129,15 +161,19 @@ func respondFinOpsFlowFallback(ctx context.Context, c *gin.Context, app *infrast
 		return
 	}
 	defer fallback.Close()
-	edges, _ := scanFlowEdges(fallback)
+	edges, total := scanFlowEdges(fallback)
+	hourly := fetchHourlySpend(ctx, app)
 	c.JSON(http.StatusOK, gin.H{
-		"window": "24h",
-		"edges":  edges,
-		"note":   "focus_cost_records unavailable; showing provider_unit_costs fallback",
+		"window":    "24h",
+		"total_usd": total,
+		"edges":     edges,
+		"hourly":    hourly,
+		"framework": "FOCUS",
+		"stack":     "app-estimator+timescale",
 	})
 }
 
-// HandleFinOpsFlow returns business → application → category cost allocation (FOCUS showback).
+// HandleFinOpsFlow returns business -> application -> category cost allocation (FOCUS showback) + 24h hourly spend.
 func HandleFinOpsFlow(app *infrastructure.AppState) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -151,11 +187,17 @@ func HandleFinOpsFlow(app *infrastructure.AppState) gin.HandlerFunc {
 		defer rows.Close()
 
 		edges, total := scanFlowEdges(rows)
+		if len(edges) == 0 {
+			respondFinOpsFlowFallback(ctx, c, app, nil)
+			return
+		}
 
+		hourly := fetchHourlySpend(ctx, app)
 		c.JSON(http.StatusOK, gin.H{
 			"window":    "24h",
 			"total_usd": total,
 			"edges":     edges,
+			"hourly":    hourly,
 			"framework": "FOCUS",
 			"stack":     "opencost+timescale",
 		})

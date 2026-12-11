@@ -30,11 +30,24 @@ need() {
 }
 
 load_env() {
+  if [[ ! -f "${ROOT}/.env" && -f "${ROOT}/.env.example" ]]; then
+    cp "${ROOT}/.env.example" "${ROOT}/.env"
+    ok "created .env from .env.example"
+  fi
   if [[ -f "${ROOT}/.env" ]]; then
     set -a
     # shellcheck disable=SC1091
     source "${ROOT}/.env"
     set +a
+  fi
+  # Auto-wire Podman user socket for k3d when docker CLI is podman-docker.
+  local ver
+  ver="$(docker --version 2>&1 || true)"
+  if [[ "${ver,,}" == *podman* && -z "${DOCKER_HOST:-}" ]]; then
+    local sock="/run/user/$(id -u)/podman/podman.sock"
+    if [[ -S "${sock}" ]]; then
+      export DOCKER_HOST="unix://${sock}"
+    fi
   fi
   POSTGRES_USER="${POSTGRES_USER:-gixuser}"
   POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-change-me-local-only}"
@@ -157,19 +170,44 @@ cmd_status() {
   echo "Logs: ${LOG_DIR}/backend.log ${LOG_DIR}/finops.log ${LOG_DIR}/grafana-pf.log ${LOG_DIR}/opencost-pf.log"
 }
 
+compose_cmd() {
+  local ver
+  ver="$(docker --version 2>&1 || true)"
+  if [[ "${ver,,}" == *podman* ]]; then
+    if command -v podman-compose >/dev/null 2>&1; then
+      podman-compose "$@"
+      return
+    fi
+    local sock="/run/user/$(id -u)/podman/podman.sock"
+    if [[ -z "${DOCKER_HOST:-}" && -S "${sock}" ]]; then
+      DOCKER_HOST="unix://${sock}" docker compose "$@"
+      return
+    fi
+  fi
+  docker compose "$@"
+}
+
 cmd_up() {
   load_env
   need docker
   need curl
 
   step "1/7 Docker Compose (db redis nats)"
-  docker compose up -d db redis nats
-  wait_port 5433 "Timescale" 40
-  wait_port 4222 "NATS" 20 || true
-  wait_port 6379 "Redis" 20 || true
+  if port_open 5433 && port_open 4222 && port_open 6379; then
+    ok "Timescale (:5433), NATS (:4222), Redis (:6379) already running"
+  else
+    compose_cmd up -d db redis nats
+    wait_port 5433 "Timescale" 40
+    wait_port 4222 "NATS" 20 || true
+    wait_port 6379 "Redis" 20 || true
+  fi
 
   step "2/7 k3d FinOps cluster (Prometheus / OpenCost / Grafana)"
-  if command -v k3d >/dev/null 2>&1 && command -v helm >/dev/null 2>&1 && command -v kubectl >/dev/null 2>&1; then
+  local missing_k8s=()
+  for tool in k3d helm kubectl; do
+    command -v "${tool}" >/dev/null 2>&1 || missing_k8s+=("${tool}")
+  done
+  if [[ ${#missing_k8s[@]} -eq 0 ]]; then
     if k3d cluster list 2>/dev/null | grep -q "^${CLUSTER_NAME} "; then
       ok "cluster '${CLUSTER_NAME}' already exists"
       kubectl config use-context "k3d-${CLUSTER_NAME}" >/dev/null 2>&1 || true
@@ -178,7 +216,7 @@ cmd_up() {
       bash "${ROOT}/scripts/bootstrap-local-finops.sh"
     fi
   else
-    warn "k3d/helm/kubectl missing — skipping cluster FinOps (app unit costs still work)"
+    warn "missing: ${missing_k8s[*]} — skipping cluster FinOps (app unit costs still work)"
   fi
 
   step "3/7 Port-forwards (Grafana :3000, OpenCost API :9003, OpenCost UI :9090)"
@@ -196,8 +234,14 @@ cmd_up() {
     lsof -ti:8080,8081 | xargs kill -9 2>/dev/null || true
     sleep 0.5
   fi
-  mkdir -p "${ROOT}/bin"
+  mkdir -p "${ROOT}/bin/web"
   go build -buildvcs=false -o "${ROOT}/bin/Gix-API" ./cmd/gix-server
+  if [[ ! -f "${ROOT}/bin/web/gix.wasm" || ! -f "${ROOT}/bin/web/wasm_exec.js" || "${GIX_REBUILD_WASM:-0}" == "1" ]]; then
+    echo "    building hosted Gio WebAssembly UI (bin/web/gix.wasm)..."
+    GOOS=js GOARCH=wasm go build -buildvcs=false -ldflags="-s -w" -o "${ROOT}/bin/web/gix.wasm" ./cmd/gix
+    gzip -kf "${ROOT}/bin/web/gix.wasm"
+    cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "${ROOT}/bin/web/wasm_exec.js"
+  fi
   (
     cd "${ROOT}"
     env DATABASE_URL="${DATABASE_URL}" REDIS_URL="${REDIS_URL}" NATS_URL="${NATS_URL}" \

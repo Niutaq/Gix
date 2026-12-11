@@ -69,7 +69,7 @@
   "err_discovery_failed": "Discovery failed! Service might be overloaded.",
   "err_no_cantors_found": "No cantors found in this area.",
   "control_panel": "Control Panel",
-  "cp_tab_finops": "FinOps",
+  "cp_tab_finops": "Cost Management",
   "cp_tab_scraper": "Scraper",
   "cp_tab_providers": "Providers",
   "cp_tab_geo": "Geo",

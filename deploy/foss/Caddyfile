@@ -1,0 +1,14 @@
+# Automatic Let's Encrypt HTTPS for Gix API + Mobile PWA.
+# Set GIX_DOMAIN in .env (e.g. gix.example.com).
+{$GIX_DOMAIN::80} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	reverse_proxy app:8080
+}

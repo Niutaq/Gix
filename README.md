@@ -9,9 +9,9 @@ Gix is a distributed currency exchange rate monitor for the Polish cantor market
 - [Problem Statement](#problem-statement)
 - [Architecture & Tech Stack](#architecture--tech-stack)
 - [Hosting history & current direction](#hosting-history--current-direction)
-- [Quick Start (fresh machine)](#quick-start-fresh-machine)
+- [Quick Start (Linux, macOS & Windows)](#quick-start-linux-macos--windows)
 - [FinOps (CNCF / FOSS)](#finops-cncf--foss)
-- [Offline LLM](#offline-llm)
+- [Offline LLM & Gemini Decision 1](#offline-llm--gemini-decision-1)
 - [Useful commands](#useful-commands)
 - [Known Limitations](#known-limitations)
 - [Roadmap](#roadmap)
@@ -27,8 +27,8 @@ Physical cantors in Poland publish rates on fragmented, brittle websites. Gix ag
 
 | Component | Technology | Description |
 | :--- | :--- | :--- |
-| **Frontend** | [![Gio](https://img.shields.io/badge/Gio-v0.9+-blue)](https://gioui.org) | Native, GPU-accelerated UI |
-| **Backend API** | [![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](https://go.dev/) [![Gin](https://img.shields.io/badge/Gin-v1.11-0088CC)](https://gin-gonic.com/) | HTTP API + harvester |
+| **Frontend** | [![Gio](https://img.shields.io/badge/Gio-v0.10+-blue)](https://gioui.org) | Native, GPU-accelerated UI |
+| **Backend API** | [![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)](https://go.dev/) [![Gin](https://img.shields.io/badge/Gin-v1.11-0088CC)](https://gin-gonic.com/) | HTTP API + harvester |
 | **Streaming** | [![NATS](https://img.shields.io/badge/NATS_JetStream-27A16C?logo=nats.io&logoColor=white)](https://nats.io) | Event streaming / replay |
 | **Caching** | [![Redis](https://img.shields.io/badge/Redis-v7-DC382D?logo=redis&logoColor=white)](https://redis.io) | Cache + rate update pub/sub |
 | **Storage** | [![TimescaleDB](https://img.shields.io/badge/TimescaleDB-pg16-FDB515?logo=timescale&logoColor=black)](https://www.timescale.com) | Rates + FOCUS cost tables |
@@ -56,44 +56,58 @@ Legacy helpers stay available but are archival: `task deploy:do` (DigitalOcean),
 
 More detail: **[FINOPS.md](FINOPS.md)**.
 
-## Quick Start (fresh machine)
+## Quick Start (Linux, macOS & Windows)
 
-### 1. Prerequisites
-- **Go** — version in [`go.mod`](go.mod)
-- **Docker** + Compose (OrbStack / Docker Desktop / engine)
-- **Task**: `go install github.com/go-task/task/v3/cmd/task@latest`
-- For FinOps later: **k3d**, **helm**, **kubectl**, **jq**
+### 1. Prerequisites (pick your OS)
 
-### 2. Clone & env
+**macOS (Homebrew)**
+```bash
+brew install go go-task
+# Container runtime: OrbStack or Docker Desktop
+# Optional (for live cluster OpenCost + Grafana in Cost Management):
+brew install k3d helm kubectl jq
+```
+
+**Linux (Ubuntu / Debian — Docker or rootless Podman)**
+```bash
+# 1. Go (version in go.mod) + Task
+go install github.com/go-task/task/v3/cmd/task@latest
+
+# 2. Native Gio GUI build headers (Debian/Ubuntu)
+sudo apt-get update && sudo apt-get install -y \
+  pkg-config libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev \
+  libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dev libvulkan-dev libffi-dev
+
+# 3. Container runtime: Docker Engine (with compose plugin) OR Podman + podman-compose
+#    (scripts/finops-stack.sh auto-detects Podman and uses podman-compose + fully-qualified docker.io images)
+
+# 4. Optional (for live OpenCost :9003 + Grafana :3000 inside Control Panel → Cost Management):
+curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" && sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl && rm -f kubectl
+# If using Podman, enable its user socket once:
+systemctl --user enable --now podman.socket
+```
+
+**Windows (PowerShell + Docker Desktop)**
+```powershell
+winget install GoLang.Go Task.Task Docker.DockerDesktop
+```
+*(On Windows, run `task run:backend` and `task start:gui:local` in two terminals after `docker compose up -d db redis nats`, or use Git Bash / WSL2 for `task up`.)*
+
+### 2. Clone & Start (1 command)
 ```bash
 git clone https://github.com/Niutaq/Gix.git
 cd Gix
-cp .env.example .env
-```
-
-`.env` already includes offline LLM defaults (uncommented):
-
-```bash
-LLM_PROVIDER=ollama
-OLLAMA_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=llama3.2
-```
-
-No Gemini / MapTiler / Carto key is required to run. The map uses **OpenStreetMap** raster tiles (FOSS).
-
-### 3. Infrastructure + offline LLM
-```bash
-docker compose up -d db redis nats ollama
-task llm:pull          # one-time model download (large)
-```
-
-### 4. Start the App (one terminal)
-```bash
-# Single command: Compose + optional k3d FinOps + bin/Gix-API + estimator + bin/Gix GUI
 task up
 ```
 
-Or run backend and GUI separately if you prefer two terminals:
+`task up` automatically creates `.env` from `.env.example` (only if missing), starts TimescaleDB + Redis + NATS, bootstraps optional k3d/OpenCost/Grafana when `k3d`/`helm`/`kubectl` are installed, launches **`bin/Gix-API`**, **`cost-estimator`**, and opens the native **`bin/Gix`** GUI.
+
+> **Do not** re-run `cp .env.example .env` later — that would overwrite your custom keys (like `GEMINI_API_KEY`).
+
+Or run backend and GUI separately in two terminals:
 ```bash
 # terminal 1 — builds & runs bin/Gix-API (or: task up:headless)
 task run:backend
@@ -102,12 +116,15 @@ task run:backend
 task start:gui:local
 ```
 
-- API: `http://127.0.0.1:8080` · dRPC: `localhost:8081`
-- GUI: native Gio window (not a browser) — **Gio v0.9+ / v0.10.x**
-- **Search**: type a Polish city → **Szukaj / Search** (or Enter). OSM discovery pins cantors nearby; rates fill in as scrapers resolve websites.
-- **Locate**: when the search field is empty — GPS/IP for distance sorting.
-- Language: macOS-style wheel picker in the sidebar / drawer.
-- Empty quotes: soft grey pulse + localized “pending” hint (not a countdown).
+### 3. Optional extras
+- **Offline Ollama fallback** (opt-in): `task llm:up && task llm:pull`, then set `GIX_ENABLE_LLM_FALLBACK=1` in `.env`.
+- **Gemini Decision 1** (fast zero-output-token routing): set `GEMINI_API_KEY=...` in `.env`.
+- **Exact `km` distance on desktop Linux/Windows** (no hardware GPS): open **Control Panel → Geo** → enter your **Home city** (e.g. `Stalowa Wola`) → **Save**. It persists across restarts in `~/.config/gix/cache.json`.
+- **Mobile PWA**: open `http://127.0.0.1:8080/` in any browser, or host it for `$0/month` with HTTPS + real mobile GPS via **[deploy/foss/HOSTING.md](deploy/foss/HOSTING.md)**.
+
+### What's running
+- **API & Mobile PWA**: `http://127.0.0.1:8080` · **dRPC**: `localhost:8081`
+- **Native GUI**: Gio window — **Search** a Polish city (or click **Locate** for GPS), switch languages in the sidebar wheel picker, and open **Control Panel → Cost Management** for embedded **FOCUS Cost Flow** + live **OpenCost (`:9003`)** namespace bars.
 ## FinOps (CNCF / FOSS)
 
 Details: **[FINOPS.md](FINOPS.md)**.
@@ -206,7 +223,8 @@ task llm:pull    # ollama pull $OLLAMA_MODEL
 - [x] FinOps estimator, governance, local OpenCost/FOCUS sync
 - [x] NATS JetStream + dRPC streaming
 - [x] City search (Nominatim / Overpass) + language wheel UI
-- [ ] FinOps cost-flow visualization inside the Gio GUI
+- [x] FinOps cost-flow & OpenCost visualization inside the Gio GUI
+- [x] Embedded Mobile PWA + `$0/mo` CNCF/FOSS hosting bundle (`deploy/foss/`)
 - [ ] NetSecOps / NIS2 hardening (after FinOps UI)
 
 ## Security & Contributing

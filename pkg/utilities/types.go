@@ -153,9 +153,11 @@ type UIState struct {
 	ChartHoverActive bool
 
 	UserLocation struct {
-		Latitude  float64
-		Longitude float64
-		Active    bool
+		Latitude      float64
+		Longitude     float64
+		Active        bool
+		IsApproximate bool   // true when resolved via coarse IP geolocation (no native GPS)
+		Label         string // e.g. saved Home City ("Stalowa Wola") or "GPS" / "IP"
 	}
 	MapFocus struct {
 		Latitude  float64
@@ -166,21 +168,33 @@ type UIState struct {
 	}
 
 	MapState struct {
-		CenterLat  float64
-		CenterLon  float64
-		Zoom       float32
-		DragStart  f32.Point
-		Dragging   bool
-		ZoomInBtn  widget.Clickable
-		ZoomOutBtn widget.Clickable
+		CenterLat       float64
+		CenterLon       float64
+		Zoom            float32
+		DragStart       f32.Point
+		PressStartPos   f32.Point
+		Dragging        bool
+		PointerPos      f32.Point
+		PointerInMap    bool
+		HoveredPinID    string
+		PinnedCantorID  string
+		TooltipLastID   string
+		TooltipLastTop  bool
+		TooltipAlpha    float32
+		TooltipLastTime time.Time
+		ZoomInBtn       widget.Clickable
+		ZoomOutBtn      widget.Clickable
 	}
 
-	ControlPanelTab  int // 0=FinOps, 1=Scraper, 2=Providers, 3=Geo, 4=Debug
-	ControlPanelTabs []widget.Clickable
-	ControlPanelList widget.List
-	GeoRadiusEditor widget.Editor
-	MapTilerKeyEditor     widget.Editor
-	DebugLogLines         []string
+	ControlPanelTab   int // 0=Cost Management, 1=Geo, 2=Scraper, 3=Providers, 4=Debug
+	ControlPanelTabs  []widget.Clickable
+	ControlPanelList  widget.List
+	GeoRadiusEditor   widget.Editor
+	HomeCityEditor    widget.Editor
+	HomeCitySaveBtn   widget.Clickable
+	HomeCityStatus    string
+	MapTilerKeyEditor widget.Editor
+	DebugLogLines     []string
 
 	PinnedIDs       []string
 	GeocodingActive bool
@@ -257,14 +271,45 @@ const (
 	UserAgentHeader = "User-Agent"
 )
 
+// OpenCostNamespaceCost summarizes one Kubernetes namespace from the OpenCost allocation API.
+type OpenCostNamespaceCost struct {
+	Namespace  string
+	CPUCost    float64
+	RAMCost    float64
+	TotalCost  float64
+	Efficiency float64
+}
+
+// FinOpsFlowEdge mirrors one FOCUS allocation edge returned by /api/v1/finops/flow.
+type FinOpsFlowEdge struct {
+	Business    string  `json:"business"`
+	Application string  `json:"application"`
+	Category    string  `json:"category"`
+	Source      string  `json:"source"`
+	USD         float64 `json:"usd"`
+}
+
+// FinOpsHourlyPoint is one hourly spend point returned by /api/v1/finops/flow.
+type FinOpsHourlyPoint struct {
+	Hour string  `json:"hour"`
+	USD  float64 `json:"usd"`
+}
+
 // FinOpsStatus holds real-time infrastructure metrics for the UI terminal.
 type FinOpsStatus struct {
-	DailySpendUSD    string            `json:"real_spend_24h_usd"`
-	BurnRateStatus   string            `json:"burn_rate_status"`
-	BlockedProviders []string          `json:"blocked_providers"`
-	SystemTime       string            `json:"system_time"`
-	IsActive         bool              `json:"is_governance_active"`
-	ServiceBreakdown map[string]string `json:"service_breakdown"` // FOCUS 1.0 categories
+	DailySpendUSD      string                  `json:"real_spend_24h_usd"`
+	BurnRateStatus     string                  `json:"burn_rate_status"`
+	BlockedProviders   []string                `json:"blocked_providers"`
+	SystemTime         string                  `json:"system_time"`
+	IsActive           bool                    `json:"is_governance_active"`
+	ServiceBreakdown   map[string]string       `json:"service_breakdown"` // FOCUS 1.0 categories
+	OpenCostOnline     bool                    `json:"-"`
+	OpenCostEndpoint   string                  `json:"-"`
+	OpenCostTotal24h   float64                 `json:"-"`
+	OpenCostNamespaces []OpenCostNamespaceCost `json:"-"`
+	FlowTotal24h       float64                 `json:"-"`
+	FlowEdges          []FinOpsFlowEdge        `json:"-"`
+	HourlySpend        []FinOpsHourlyPoint     `json:"-"`
 }
 
 // AppState holds the overall state of the application.
@@ -326,6 +371,15 @@ func cloneFinOpsStatus(status FinOpsStatus) FinOpsStatus {
 			breakdown[k] = v
 		}
 		status.ServiceBreakdown = breakdown
+	}
+	if status.OpenCostNamespaces != nil {
+		status.OpenCostNamespaces = append([]OpenCostNamespaceCost(nil), status.OpenCostNamespaces...)
+	}
+	if status.FlowEdges != nil {
+		status.FlowEdges = append([]FinOpsFlowEdge(nil), status.FlowEdges...)
+	}
+	if status.HourlySpend != nil {
+		status.HourlySpend = append([]FinOpsHourlyPoint(nil), status.HourlySpend...)
 	}
 	return status
 }

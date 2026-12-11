@@ -12,6 +12,12 @@ need() {
   local bin="$1"
   command -v "${bin}" >/dev/null 2>&1 || {
     echo "Missing dependency: ${bin}" >&2
+    case "${bin}" in
+      k3d)     echo "  Install (Linux/macOS): curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash" >&2 ;;
+      helm)    echo "  Install (Linux/macOS): curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash" >&2 ;;
+      kubectl) echo "  Install: https://kubernetes.io/docs/tasks/tools/" >&2 ;;
+    esac
+    echo "  Note: 'task up' already runs Gix Cost Management (app unit costs + FOCUS) without k3d." >&2
     exit 1
   }
 }
@@ -20,6 +26,19 @@ need docker
 need k3d
 need helm
 need kubectl
+
+# Support rootless Podman automatically when podman.socket is active.
+docker_ver="$(docker --version 2>&1 || true)"
+if [[ "${docker_ver,,}" == *podman* && -z "${DOCKER_HOST:-}" ]]; then
+  podman_sock="/run/user/$(id -u)/podman/podman.sock"
+  if [[ -S "${podman_sock}" ]]; then
+    export DOCKER_HOST="unix://${podman_sock}"
+  else
+    echo "Podman detected, but podman.socket is not running (required by k3d)." >&2
+    echo "Enable it once:  systemctl --user enable --now podman.socket" >&2
+    exit 1
+  fi
+fi
 
 echo "==> Ensuring k3d cluster '${CLUSTER_NAME}'"
 if ! k3d cluster list | grep -q "^${CLUSTER_NAME} "; then

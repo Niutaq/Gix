@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -52,18 +53,26 @@ func CalculateDistance(lat1, lon1, lat2, lon2 float64) float64 {
 
 // GeoLocationResponse matches the response structure from ip-api.com
 type GeoLocationResponse struct {
-	Lat float64 `json:"lat"`
-	Lon float64 `json:"lon"`
+	Status string  `json:"status"`
+	City   string  `json:"city"`
+	Lat    float64 `json:"lat"`
+	Lon    float64 `json:"lon"`
 }
 
 // FetchUserLocation attempts to retrieve the user's real-world location.
+func FetchUserLocation() (float64, float64, error) {
+	lat, lon, _, err := FetchUserLocationWithSource()
+	return lat, lon, err
+}
+
+// FetchUserLocationWithSource retrieves the user's location and reports whether it is approximate (IP-only).
 // Order: explicit GIX_USE_DEV_COORDS=1 override → native OS location (in Poland) →
 // configured GIX_DEV_COORDS fallback (when native GPS is unavailable on desktop CLI) → IP geolocation.
-func FetchUserLocation() (float64, float64, error) {
+func FetchUserLocationWithSource() (float64, float64, bool, error) {
 	if os.Getenv("GIX_USE_DEV_COORDS") == "1" {
 		if lat, lon, ok := parseDevCoords(os.Getenv("GIX_DEV_COORDS")); ok {
 			lat, lon = NormalizeLatLon(lat, lon)
-			return lat, lon, nil
+			return lat, lon, false, nil
 		}
 	}
 
@@ -71,7 +80,7 @@ func FetchUserLocation() (float64, float64, error) {
 	if err == nil && lat != 0 && lon != 0 {
 		lat, lon = NormalizeLatLon(lat, lon)
 		if InPoland(lat, lon) {
-			return lat, lon, nil
+			return lat, lon, false, nil
 		}
 	}
 
@@ -79,20 +88,20 @@ func FetchUserLocation() (float64, float64, error) {
 		if dlat, dlon, ok := parseDevCoords(os.Getenv("GIX_DEV_COORDS")); ok {
 			dlat, dlon = NormalizeLatLon(dlat, dlon)
 			log.Printf("location: native GPS unavailable; using GIX_DEV_COORDS (%.4f, %.4f)", dlat, dlon)
-			return dlat, dlon, nil
+			return dlat, dlon, false, nil
 		}
 	}
 
 	lat, lon, err = fetchIPLocation()
 	if err == nil && lat != 0 && lon != 0 {
 		lat, lon = NormalizeLatLon(lat, lon)
-		return lat, lon, nil
+		return lat, lon, true, nil
 	}
 
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, true, err
 	}
-	return 0, 0, fmt.Errorf("location unavailable")
+	return 0, 0, true, fmt.Errorf("location unavailable")
 }
 
 func parseDevCoords(envCoords string) (float64, float64, bool) {
@@ -157,13 +166,32 @@ func RelaxDistanceFilterIfEmpty(state *AppState) {
 // InitLocationOnStartup resolves the current device location in the background
 // so every fresh launch starts centered on where the user actually is.
 func InitLocationOnStartup(window *app.Window, state *AppState) {
+	// Respect user's saved Home City (loaded from cache.json) instead of overwriting with coarse IP.
+	if !state.UI.UserLocation.IsApproximate && state.UI.UserLocation.Label != "" &&
+		(state.UI.UserLocation.Latitude != 0 || state.UI.UserLocation.Longitude != 0) {
+		if state.UI.MapFocus.CityName == "" {
+			ApplyUserLocation(state, state.UI.UserLocation.Latitude, state.UI.UserLocation.Longitude, 0)
+			state.UI.SortMode = "DIST"
+			RelaxDistanceFilterIfEmpty(state)
+		}
+		if window != nil {
+			window.Invalidate()
+		}
+		return
+	}
+
 	go func() {
-		lat, lon, err := FetchUserLocation()
+		lat, lon, approx, err := FetchUserLocationWithSource()
 		if err != nil {
 			log.Printf("startup location: %v", err)
 			return
 		}
 		lat, lon = NormalizeLatLon(lat, lon)
+		// Do not clobber a Home City set by the user while startup lookup was in flight.
+		if !state.UI.UserLocation.IsApproximate && state.UI.UserLocation.Label != "" {
+			return
+		}
+		state.UI.UserLocation.IsApproximate = approx
 		// City search already owns the view — keep coords for distance, don't steal the map.
 		if state.UI.MapFocus.CityName != "" {
 			state.UI.UserLocation.Latitude = lat
@@ -173,20 +201,58 @@ func InitLocationOnStartup(window *app.Window, state *AppState) {
 		}
 		// Center on the user; do not hide distant seeded cantors (MaxDistance=0).
 		ApplyUserLocation(state, lat, lon, 0)
+		state.UI.UserLocation.IsApproximate = approx
 		state.UI.SortMode = "DIST"
 		RelaxDistanceFilterIfEmpty(state)
 		window.Invalidate()
 	}()
 }
 
-// fetchIPLocation retrieves location based on IP address.
+// SetHomeCityAsync geocodes a Polish city name and persists it as the user's exact Home Location.
+func SetHomeCityAsync(window *app.Window, state *AppState, city string) {
+	city = strings.TrimSpace(city)
+	if city == "" {
+		return
+	}
+	state.UI.HomeCityStatus = "Searching " + city + "…"
+	if window != nil {
+		window.Invalidate()
+	}
+	go func() {
+		lat, lon, err := GeocodeCity(city)
+		if err != nil {
+			state.UI.HomeCityStatus = "Not found in Poland: " + city
+			if window != nil {
+				window.Invalidate()
+			}
+			return
+		}
+		state.UI.UserLocation.Latitude = lat
+		state.UI.UserLocation.Longitude = lon
+		state.UI.UserLocation.Active = true
+		state.UI.UserLocation.IsApproximate = false
+		state.UI.UserLocation.Label = city
+		state.UI.HomeCityStatus = fmt.Sprintf("Saved: %s (%.4f, %.4f)", city, lat, lon)
+		state.UI.FilteredIDs = nil
+		SaveCache(state)
+		if window != nil {
+			window.Invalidate()
+		}
+	}()
+}
+
+// fetchIPLocation retrieves approximate location based on public IP address (HTTPS first, ip-api fallback).
 func fetchIPLocation() (float64, float64, error) {
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}
 
-	// Use HTTP because the free tier of ip-api.com does not support SSL (HTTPS).
-	// SonarQube: Allowing clear-text is safe here as no sensitive data is transmitted.
+	if lat, lon, city, err := fetchIPWhoIs(&client); err == nil && InPoland(lat, lon) {
+		log.Printf("location: IP geolocation (ipwho.is) resolved to %s (%.4f, %.4f) [approximate]", city, lat, lon)
+		return lat, lon, nil
+	}
+
+	// Fallback: ip-api.com free tier (HTTP only).
 	resp, err := client.Get("http://ip-api.com/json/") //NOSONAR
 	if err != nil {
 		return 0, 0, err
@@ -201,8 +267,39 @@ func fetchIPLocation() (float64, float64, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&loc); err != nil {
 		return 0, 0, err
 	}
+	if loc.Status != "" && loc.Status != "success" {
+		return 0, 0, fmt.Errorf("ip-api status: %s", loc.Status)
+	}
+	if !InPoland(loc.Lat, loc.Lon) {
+		return 0, 0, fmt.Errorf("ip-api coordinates outside Poland: %.4f, %.4f", loc.Lat, loc.Lon)
+	}
 
+	log.Printf("location: IP geolocation (ip-api) resolved to %s (%.4f, %.4f) [approximate]", loc.City, loc.Lat, loc.Lon)
 	return loc.Lat, loc.Lon, nil
+}
+
+func fetchIPWhoIs(client *http.Client) (float64, float64, string, error) {
+	resp, err := client.Get("https://ipwho.is/")
+	if err != nil {
+		return 0, 0, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0, "", fmt.Errorf("ipwho.is status: %d", resp.StatusCode)
+	}
+	var out struct {
+		Success   bool    `json:"success"`
+		City      string  `json:"city"`
+		Latitude  float64 `json:"latitude"`
+		Longitude float64 `json:"longitude"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return 0, 0, "", err
+	}
+	if !out.Success || (out.Latitude == 0 && out.Longitude == 0) {
+		return 0, 0, "", fmt.Errorf("ipwho.is lookup unsuccessful")
+	}
+	return out.Latitude, out.Longitude, out.City, nil
 }
 
 // NominatimResponse matches the OSM geocoding response
@@ -226,7 +323,9 @@ func GeocodeCity(city string) (float64, float64, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	req.Header.Set("User-Agent", UserAgentApp)
+	if runtime.GOOS != "js" {
+		req.Header.Set("User-Agent", UserAgentApp)
+	}
 
 	client := http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)

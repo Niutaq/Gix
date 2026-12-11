@@ -1,0 +1,17 @@
+{
+  "name": "Gix — Currency Exchange Monitor",
+  "short_name": "Gix",
+  "description": "Real-time Polish currency exchange monitor with GPS distance and FOCUS FinOps.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121318",
+  "theme_color": "#FFBE14",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

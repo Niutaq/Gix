@@ -182,4 +182,32 @@ func TestBuildNominatimCandidateUnnamedHouseAndRoad(t *testing.T) {
 	}
 }
 
+func TestApproximateIPLocationUsesCityCenterWhenSearchingCity(t *testing.T) {
+	state := &AppState{}
+	// Coarse IP geolocation resolved to ISP exit node in Gdańsk (~496 km from Stalowa Wola).
+	state.UI.UserLocation.Latitude = 54.3520
+	state.UI.UserLocation.Longitude = 18.6466
+	state.UI.UserLocation.Active = true
+	state.UI.UserLocation.IsApproximate = true
+
+	// User searches Stalowa Wola.
+	state.UI.MapFocus.CityName = "Stalowa Wola"
+	state.UI.MapFocus.CityLat = 50.5826
+	state.UI.MapFocus.CityLon = 22.0536
+
+	cantor := &CantorInfo{
+		DisplayName: "Kwieciński",
+		Latitude:    50.5680,
+		Longitude:   22.0584,
+	}
+
+	dist, ok := cantorDistanceKm(state, cantor)
+	if !ok {
+		t.Fatalf("expected distance to be available")
+	}
+	if dist > 5.0 {
+		t.Fatalf("expected local Stalowa Wola distance (<5 km) with approximate IP, got %.1f km", dist)
+	}
+}
+
 

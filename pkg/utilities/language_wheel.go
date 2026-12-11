@@ -21,101 +21,37 @@ import (
 	"gioui.org/widget/material"
 )
 
-// drawLangWheelSoftBand — soft center wash; fades out left/right (no hard vertical walls).
-func drawLangWheelSoftBand(ops *op.Ops, width, centerY, rowH int, light bool) {
-	bandTop := centerY - rowH/2
-	bandBot := centerY + rowH/2
-	fadeY := rowH * 55 / 100
-	if fadeY < 12 {
-		fadeY = 12
-	}
-	// Wide side falloff so L/R edges dissolve instead of clipping.
-	fadeX := width * 32 / 100
-	if fadeX < 40 {
-		fadeX = 40
-	}
-	if fadeX > width/2-4 {
-		fadeX = width/2 - 4
-		if fadeX < 12 {
-			fadeX = 12
-		}
-	}
-	cx := width / 2
-	topY := bandTop - fadeY
-	botY := bandBot + fadeY
-
-	var cMid, cClear color.NRGBA
+// modalSurfaceColor returns a consistent solid card surface shared by modals and wheel edge fades.
+func modalSurfaceColor(light bool) color.NRGBA {
 	if light {
-		cMid = color.NRGBA{R: 180, G: 140, B: 40, A: 18}
-		cClear = color.NRGBA{R: 180, G: 140, B: 40, A: 0}
-	} else {
-		cMid = color.NRGBA{R: 255, G: 200, B: 60, A: 22}
-		cClear = color.NRGBA{R: 255, G: 200, B: 60, A: 0}
+		return color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	}
+	return color.NRGBA{R: 22, G: 24, B: 32, A: 255}
+}
 
-	// Horizontal soft strip first (A=0 at outer L/R → no vertical hard edge).
-	func() {
-		defer clip.Rect{
-			Min: image.Point{X: cx - fadeX, Y: topY},
-			Max: image.Point{X: cx, Y: botY},
-		}.Push(ops).Pop()
-		paint.LinearGradientOp{
-			Stop1:  f32.Point{X: float32(cx - fadeX)},
-			Stop2:  f32.Point{X: float32(cx)},
-			Color1: cClear,
-			Color2: cMid,
-		}.Add(ops)
-		paint.PaintOp{}.Add(ops)
-	}()
-	func() {
-		defer clip.Rect{
-			Min: image.Point{X: cx, Y: topY},
-			Max: image.Point{X: cx + fadeX, Y: botY},
-		}.Push(ops).Pop()
-		paint.LinearGradientOp{
-			Stop1:  f32.Point{X: float32(cx)},
-			Stop2:  f32.Point{X: float32(cx + fadeX)},
-			Color1: cMid,
-			Color2: cClear,
-		}.Add(ops)
-		paint.PaintOp{}.Add(ops)
-	}()
+// drawLangWheelSoftBand draws a crisp, cross-OS rounded highlight pill behind the centered language row.
+func drawLangWheelSoftBand(gtx layout.Context, width, centerY, rowH int, light bool) {
+	padX := gtx.Dp(unit.Dp(12))
+	if width <= padX*2+40 {
+		padX = 4
+	}
+	bandTop := centerY - rowH/2 + 2
+	bandBot := centerY + rowH/2 - 2
+	rect := image.Rect(padX, bandTop, width-padX, bandBot)
+	rr := gtx.Dp(unit.Dp(10))
 
-	// Soften top/bottom of that strip with modal-matching cover fades.
-	bg := AppColors.Dark
-	bg.A = 255
+	fill := color.NRGBA{R: 255, G: 190, B: 20, A: 28}
+	border := color.NRGBA{R: 255, G: 190, B: 20, A: 130}
 	if light {
-		bg = AppColors.Background
-		bg.A = 255
+		fill = color.NRGBA{R: 245, G: 176, B: 0, A: 36}
+		border = color.NRGBA{R: 185, G: 125, B: 0, A: 150}
 	}
-	bgClear := bg
-	bgClear.A = 0
-	func() {
-		defer clip.Rect{
-			Min: image.Point{X: cx - fadeX, Y: topY},
-			Max: image.Point{X: cx + fadeX, Y: bandTop + rowH/4},
-		}.Push(ops).Pop()
-		paint.LinearGradientOp{
-			Stop1:  f32.Point{Y: float32(topY)},
-			Stop2:  f32.Point{Y: float32(bandTop + rowH/4)},
-			Color1: bg,
-			Color2: bgClear,
-		}.Add(ops)
-		paint.PaintOp{}.Add(ops)
-	}()
-	func() {
-		defer clip.Rect{
-			Min: image.Point{X: cx - fadeX, Y: bandBot - rowH/4},
-			Max: image.Point{X: cx + fadeX, Y: botY},
-		}.Push(ops).Pop()
-		paint.LinearGradientOp{
-			Stop1:  f32.Point{Y: float32(bandBot - rowH/4)},
-			Stop2:  f32.Point{Y: float32(botY)},
-			Color1: bgClear,
-			Color2: bg,
-		}.Add(ops)
-		paint.PaintOp{}.Add(ops)
-	}()
+
+	paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect, rr).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, border, clip.Stroke{
+		Path:  clip.UniformRRect(rect, rr).Path(gtx.Ops),
+		Width: float32(gtx.Dp(unit.Dp(1))),
+	}.Op())
 }
 
 // languageNativeName — endonym for ISO language code.
@@ -293,7 +229,7 @@ func LanguageModal(gtx layout.Context, window *app.Window, theme *material.Theme
 					return layout.Dimensions{}
 				})
 			}
-			hint := material.Caption(theme, "↑↓  ·  Enter")
+			hint := newCaption(theme, "↑↓  ·  Enter")
 			hint.Color = color.NRGBA{R: 120, G: 120, B: 130, A: 255}
 			hint.Alignment = text.Middle
 			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(8)}.Layout(gtx, hint.Layout)
@@ -397,14 +333,13 @@ func handleLangWheelScrollEvents(gtx layout.Context, window *app.Window, state *
 func langWheelRowStyle(isActive, light bool, opacity float64) (color.NRGBA, font.Weight, unit.Sp) {
 	switch {
 	case isActive && light:
-		return AppColors.Accent1Dark, font.Bold, unit.Sp(16) // dark gold on light wash
+		return color.NRGBA{R: 130, G: 78, B: 0, A: 255}, font.Bold, unit.Sp(16)
 	case isActive:
-		return color.NRGBA{R: 255, G: 236, B: 170, A: 255}, font.Bold, unit.Sp(16)
+		return color.NRGBA{R: 255, G: 210, B: 70, A: 255}, font.Bold, unit.Sp(16)
 	case light:
-		// Dark grey — readable on white; fade with distance.
-		return color.NRGBA{R: 70, G: 70, B: 80, A: uint8(220 * opacity)}, font.Normal, unit.Sp(14)
+		return color.NRGBA{R: 60, G: 68, B: 82, A: uint8(230 * opacity)}, font.Normal, unit.Sp(14)
 	default:
-		return color.NRGBA{R: 190, G: 190, B: 200, A: uint8(210 * opacity)}, font.Normal, unit.Sp(14)
+		return color.NRGBA{R: 195, G: 202, B: 216, A: uint8(220 * opacity)}, font.Normal, unit.Sp(14)
 	}
 }
 
@@ -445,7 +380,7 @@ func layoutLangWheelRow(gtx layout.Context, window *app.Window, theme *material.
 	rowGtx.Constraints.Max = rowGtx.Constraints.Min
 	btn.Layout(rowGtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body1(theme, label)
+			lbl := newBody1(theme, label)
 			lbl.Color = txtCol
 			lbl.Font.Weight = weight
 			lbl.TextSize = size
@@ -457,11 +392,10 @@ func layoutLangWheelRow(gtx layout.Context, window *app.Window, theme *material.
 	stack.Pop()
 }
 
-// paintLangWheelEdgeFades draws the top/bottom edge fade (mask-image analogue).
-func paintLangWheelEdgeFades(gtx layout.Context, width, viewportH, rowH int) {
+// paintLangWheelEdgeFades draws the top/bottom edge fade matching the modal surface color.
+func paintLangWheelEdgeFades(gtx layout.Context, width, viewportH, rowH int, light bool) {
 	fadeH := rowH
-	cEdge := AppColors.Dark
-	cEdge.A = 255
+	cEdge := modalSurfaceColor(light)
 	cClear := cEdge
 	cClear.A = 0
 	func() {
@@ -516,13 +450,13 @@ func layoutLanguageWheel(gtx layout.Context, window *app.Window, theme *material
 		lightTheme: state.UI.LightMode,
 	}
 
-	drawLangWheelSoftBand(gtx.Ops, width, int(m.centerY), rowH, m.lightTheme)
+	drawLangWheelSoftBand(gtx, width, int(m.centerY), rowH, m.lightTheme)
 
 	for i := 0; i < n; i++ {
 		layoutLangWheelRow(gtx, window, theme, state, m, i)
 	}
 
-	paintLangWheelEdgeFades(gtx, width, viewportH, rowH)
+	paintLangWheelEdgeFades(gtx, width, viewportH, rowH, m.lightTheme)
 
 	return layout.Dimensions{Size: image.Point{X: width, Y: viewportH}}
 }
@@ -564,7 +498,7 @@ func layoutLanguageButton(gtx layout.Context, window *app.Window, theme *materia
 				return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(10), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(theme, code)
+							lbl := newBody2(theme, code)
 							lbl.Color = AppColors.Accent1
 							lbl.Font.Weight = font.Bold
 							lbl.TextSize = unit.Sp(13)
@@ -580,7 +514,7 @@ func layoutLanguageButton(gtx layout.Context, window *app.Window, theme *materia
 							if len(runes) > 8 {
 								short = string(runes[:7]) + "…"
 							}
-							nativeLbl := material.Caption(theme, short)
+							nativeLbl := newCaption(theme, short)
 							nativeLbl.Color = applyAlpha(AppColors.Text, 170)
 							nativeLbl.TextSize = unit.Sp(9)
 							nativeLbl.Alignment = text.Middle

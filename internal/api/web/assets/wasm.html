@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e1014" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="apple-touch-icon" href="/icon.png" />
+  <title>Gix · Currency Market</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0e1014;
+      color: #f4f6fa;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #gix-boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: #0e1014;
+      z-index: 9999;
+      transition: opacity 260ms ease;
+    }
+    #gix-boot.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .gix-logo {
+      width: 58px;
+      height: 58px;
+      border-radius: 16px;
+      box-shadow: 0 12px 32px rgba(255, 190, 20, 0.22);
+    }
+    .gix-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: #ffbe14;
+      letter-spacing: 0.4px;
+    }
+    .gix-bar {
+      width: 210px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+    .gix-fill {
+      width: 12%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #ffbe14, #ffd866);
+      transition: width 160ms ease;
+    }
+    .gix-sub {
+      font-size: 12px;
+      color: #9ba3b4;
+    }
+    .gix-err {
+      max-width: 340px;
+      text-align: center;
+      font-size: 12px;
+      color: #f87171;
+      display: none;
+    }
+    .gix-err a {
+      color: #ffbe14;
+    }
+  </style>
+</head>
+<body>
+  <div id="gix-boot">
+    <img src="/icon.png" alt="Gix" class="gix-logo" />
+    <div class="gix-title">Gix</div>
+    <div class="gix-bar"><div class="gix-fill" id="gixFill"></div></div>
+    <div class="gix-sub" id="gixSub">Loading Gix native engine...</div>
+    <div class="gix-err" id="gixErr"></div>
+  </div>
+  <script src="/wasm_exec.js"></script>
+  <script>
+    (async () => {
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
+      const fill = document.getElementById("gixFill");
+      const sub = document.getElementById("gixSub");
+      const errBox = document.getElementById("gixErr");
+      const boot = document.getElementById("gix-boot");
+
+      const hideBoot = () => {
+        boot.classList.add("done");
+        setTimeout(() => boot.remove(), 300);
+      };
+
+      try {
+        const go = new Go();
+        const resp = await fetch("/gix.wasm");
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+
+        const total = Number(resp.headers.get("Content-Length") || 0);
+        let bytes;
+        if (resp.body && total > 0) {
+          const reader = resp.body.getReader();
+          const chunks = [];
+          let loaded = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            loaded += value.length;
+            const pct = Math.min(92, Math.max(12, Math.round((loaded / total) * 90)));
+            fill.style.width = pct + "%";
+          }
+          const merged = new Uint8Array(loaded);
+          let off = 0;
+          for (const c of chunks) {
+            merged.set(c, off);
+            off += c.length;
+          }
+          bytes = merged.buffer;
+        } else {
+          fill.style.width = "65%";
+          bytes = await resp.arrayBuffer();
+        }
+
+        fill.style.width = "96%";
+        sub.textContent = "Starting WebGL UI...";
+        const result = await WebAssembly.instantiate(bytes, go.importObject);
+        fill.style.width = "100%";
+
+        // Hide splash once Gio mounts its canvas
+        const obs = new MutationObserver(() => {
+          if (document.querySelector("canvas")) {
+            obs.disconnect();
+            hideBoot();
+          }
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
+        setTimeout(hideBoot, 1500);
+
+        go.run(result.instance);
+      } catch (err) {
+        sub.textContent = "Could not start WebGL engine.";
+        errBox.style.display = "block";
+        errBox.innerHTML = String(err) + '<br/><br/><a href="/lite">Open lightweight web mode</a>';
+      }
+    })();
+  </script>
+</body>
+</html>

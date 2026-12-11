@@ -4,30 +4,20 @@ import (
 	// Standard libraries
 	"encoding/json"
 	"log"
-	"os"
-	"path/filepath"
 	"time"
 )
 
 // CachedData represents the cached application state.
 type CachedData struct {
-	Cantors map[string]*CantorInfo             `json:"cantors"`
-	Rates   map[string]map[string]*CantorEntry `json:"rates"`
-	SavedAt time.Time                          `json:"savedAt"`
+	Cantors  map[string]*CantorInfo             `json:"cantors"`
+	Rates    map[string]map[string]*CantorEntry `json:"rates"`
+	HomeCity string                             `json:"homeCity,omitempty"`
+	HomeLat  float64                            `json:"homeLat,omitempty"`
+	HomeLon  float64                            `json:"homeLon,omitempty"`
+	SavedAt  time.Time                          `json:"savedAt"`
 }
 
-// GetCachePath returns the path to the cache file.
-func GetCachePath() string {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return "gix_cache.json"
-	}
-	appDir := filepath.Join(configDir, "gix")
-	_ = os.MkdirAll(appDir, 0755)
-	return filepath.Join(appDir, "cache.json")
-}
-
-// SaveCache saves the current application state (cantors and rates) to a local JSON file.
+// SaveCache saves the current application state (cantors, rates, home city) to local storage.
 func SaveCache(state *AppState) {
 	state.CantorsMu.RLock()
 	cantors := make(map[string]*CantorInfo, len(state.Cantors))
@@ -59,31 +49,28 @@ func SaveCache(state *AppState) {
 		Rates:   rates,
 		SavedAt: time.Now(),
 	}
+	if !state.UI.UserLocation.IsApproximate && state.UI.UserLocation.Label != "" &&
+		(state.UI.UserLocation.Latitude != 0 || state.UI.UserLocation.Longitude != 0) {
+		data.HomeCity = state.UI.UserLocation.Label
+		data.HomeLat = state.UI.UserLocation.Latitude
+		data.HomeLon = state.UI.UserLocation.Longitude
+	}
 
-	path := GetCachePath()
-	file, err := os.Create(path)
+	raw, err := json.Marshal(data)
 	if err != nil {
-		log.Printf("Failed to create cache file at %s: %v", path, err)
+		log.Printf("Failed to encode cache: %v", err)
 		return
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Printf("Error closing cache file (save): %v", err)
-		}
-	}()
-
-	encoder := json.NewEncoder(file)
-	if err := encoder.Encode(data); err != nil {
-		log.Printf("Failed to encode cache: %v", err)
+	if path, err := writeCacheBytes(raw); err != nil {
+		log.Printf("Failed to save cache at %s: %v", path, err)
 	} else {
 		log.Printf("Cache saved to %s", path)
 	}
 }
 
-// LoadCache loads the application state from a local JSON file.
+// LoadCache loads the application state from local storage.
 func LoadCache(state *AppState) {
-	path := GetCachePath()
-	content, err := os.ReadFile(path)
+	content, err := readCacheBytes()
 	if err != nil {
 		log.Println("No cache found or failed to open:", err)
 		return
@@ -147,6 +134,18 @@ func LoadCache(state *AppState) {
 		}
 	}
 	state.Vault.Mu.Unlock()
+
+	if data.HomeLat != 0 && data.HomeLon != 0 && InPoland(data.HomeLat, data.HomeLon) {
+		state.UI.UserLocation.Latitude = data.HomeLat
+		state.UI.UserLocation.Longitude = data.HomeLon
+		state.UI.UserLocation.Active = true
+		state.UI.UserLocation.IsApproximate = false
+		state.UI.UserLocation.Label = data.HomeCity
+		if data.HomeCity != "" {
+			state.UI.HomeCityEditor.SetText(data.HomeCity)
+		}
+		log.Printf("Loaded saved home location: %s (%.4f, %.4f)", data.HomeCity, data.HomeLat, data.HomeLon)
+	}
 
 	log.Printf("Cache loaded successfully (SavedAt: %s). Cantors: %d, Currencies in cache: %d",
 		data.SavedAt.Format(time.RFC3339), len(data.Cantors), len(data.Rates))

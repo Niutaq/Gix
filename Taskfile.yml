@@ -53,6 +53,14 @@ tasks:
       - mkdir -p logs
       - DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:5433/${POSTGRES_DB}?sslmode=disable" go run ./cmd/cost-estimator 2>&1 | tee -a logs/finops.log
 
+  build:wasm:
+    desc: "Compile exact Gio desktop/mobile app to WebAssembly (served at http://127.0.0.1:8080/)"
+    cmds:
+      - mkdir -p bin/web
+      - GOOS=js GOARCH=wasm go build -buildvcs=false -ldflags="-s -w" -o bin/web/gix.wasm ./cmd/gix
+      - gzip -kf bin/web/gix.wasm
+      - cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" bin/web/wasm_exec.js
+
   start:gui:local:
     desc: "Start GUI pointing to local API"
     dotenv: ['.env']
