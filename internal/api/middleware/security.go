@@ -42,7 +42,7 @@ func RequireAPIKey() gin.HandlerFunc {
 	}
 }
 
-// RateLimit limits requests per client IP (sliding fixed window).
+// RateLimit limits requests per client IP (sliding fixed window with periodic eviction).
 func RateLimit(maxPerWindow int, window time.Duration) gin.HandlerFunc {
 	if maxPerWindow <= 0 {
 		maxPerWindow = 10
@@ -56,11 +56,20 @@ func RateLimit(maxPerWindow int, window time.Duration) gin.HandlerFunc {
 	}
 	var mu sync.Mutex
 	buckets := make(map[string]*bucket)
+	lastPrune := time.Now()
 
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
 		now := time.Now()
 		mu.Lock()
+		if now.Sub(lastPrune) >= window || len(buckets) > 1024 {
+			for k, v := range buckets {
+				if now.Sub(v.from) >= window {
+					delete(buckets, k)
+				}
+			}
+			lastPrune = now
+		}
 		b, ok := buckets[ip]
 		if !ok || now.Sub(b.from) >= window {
 			b = &bucket{n: 0, from: now}

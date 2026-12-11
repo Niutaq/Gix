@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,9 +31,12 @@ func (e *TimescaleEstimator) Estimate(unit UnitCost) error {
 	// 1. Assign FOCUS categories based on ScraperType if not provided
 	if unit.ServiceCategory == "" {
 		switch unit.ScraperType {
+		case ScraperDecision:
+			unit.ServiceCategory = "AI"
+			unit.ResourceName = "gemini-decision-1"
 		case ScraperLLM:
 			unit.ServiceCategory = "AI"
-			unit.ResourceName = "Gemini 1.5 Flash"
+			unit.ResourceName = resolveLLMResourceName()
 		case ScraperDiscovery:
 			unit.ServiceCategory = "Network"
 			unit.ResourceName = "External API"
@@ -102,6 +107,22 @@ func (e *TimescaleEstimator) GetProviderBurnRate(providerID string, lastNDays in
 	}
 
 	return totalCost, nil
+}
+
+// resolveLLMResourceName returns an honest FOCUS ResourceName for the active generative LLM provider.
+func resolveLLMResourceName() string {
+	provider := strings.ToLower(strings.TrimSpace(os.Getenv("LLM_PROVIDER")))
+	if provider == "gemini" {
+		if m := strings.TrimSpace(os.Getenv("GEMINI_MODEL")); m != "" {
+			return m
+		}
+		return "gemini-3.5-flash-lite"
+	}
+	model := strings.TrimSpace(os.Getenv("OLLAMA_MODEL"))
+	if model == "" {
+		model = "llama3.2"
+	}
+	return "ollama/" + model
 }
 
 // LogScrape is a helper to record a scrape and estimate its cost immediately.

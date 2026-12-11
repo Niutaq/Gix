@@ -63,11 +63,11 @@ tasks:
       - ./bin/Gix -api "http://localhost:8080" 2>&1 | tee -a logs/frontend.log
 
   start:gui:remote:
-    desc: "(legacy) Start GUI pointing to the old DigitalOcean API endpoint"
+    desc: "(legacy) Start GUI pointing to a remote API (set GIX_REMOTE_API=https://...)"
     cmds:
       - mkdir -p bin
       - go build -buildvcs=false -o bin/Gix ./cmd/gix
-      - ./bin/Gix -api "http://165.227.246.100:8080"
+      - ./bin/Gix -api "${GIX_REMOTE_API:-http://127.0.0.1:8080}"
 
   deploy:do:
     desc: "(legacy) Build, push and deploy backend to DigitalOcean K8s — credits unavailable; prefer local FinOps"
@@ -186,10 +186,7 @@ tasks:
       - rm -rf Gix.app
       - mkdir -p Gix.app/Contents/MacOS Gix.app/Contents/Resources
       - go build -buildvcs=false -o Gix.app/Contents/MacOS/Gix ./cmd/gix
-      - |
-        ICON_SRC="pkg/utilities/res/appicon.png"
-        if [ -f appicon.png ]; then ICON_SRC="appicon.png"; fi
-        cp "$ICON_SRC" Gix.app/Contents/Resources/icon.png
+      - cp pkg/utilities/res/appicon.png Gix.app/Contents/Resources/icon.png
       - |
         cat <<EOF > Gix.app/Contents/Info.plist
         <?xml version="1.0" encoding="UTF-8"?>

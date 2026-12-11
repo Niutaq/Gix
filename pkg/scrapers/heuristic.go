@@ -28,6 +28,14 @@ var (
 	numberRegex = regexp.MustCompile(`\d+[.,]\d{2,4}`)
 	// Currency code detector used to avoid selecting a whole multi-currency block as one row.
 	currencyCodeRegex = regexp.MustCompile(`\b[A-Z]{3}\b`)
+	// Precompiled regexes used across address & fallback extraction (avoid compiling in hot loops).
+	postcodeRegex         = regexp.MustCompile(`[0-9]{2}-[0-9]{3}`)
+	streetRegex           = regexp.MustCompile(`(?i)(ul\.|al\.|pl\.|ulica|aleja|plac)\s+[A-ZĄĆĘŁŃÓŚŹŻ]`)
+	whitespaceRegex       = regexp.MustCompile(`\s+`)
+	leadingNumPrefixRegex = regexp.MustCompile(`^\d+-`)
+	nonRateLettersRegex   = regexp.MustCompile(`[a-zA-Z:\-]+`)
+	concatRateLongRegex   = regexp.MustCompile(`(\d+\.\d{3,4})(\d+\.\d+)`)
+	concatRateShortRegex  = regexp.MustCompile(`(\d+\.\d{2})(\d+\.\d+)`)
 	// Keywords that suggest a table column is for buying or selling (Includes Polish and English)
 	buyKeywords  = []string{"KUPNO", "BUY", "BID", "MY KUPUJEMY", "WE BUY", "SKUP"}
 	sellKeywords = []string{"SPRZEDAŻ", "SELL", "ASK", "MY SPRZEDAJEMY", "WE SELL", "SPRZEDAZ", "SPRZEDA"}
@@ -109,10 +117,6 @@ func findAddressMeta(doc *goquery.Document) string {
 
 // findAddressRegex falls back to regex searching in common containers.
 func findAddressRegex(doc *goquery.Document) string {
-	postcodeRegex := regexp.MustCompile(`[0-9]{2}-[0-9]{3}`)
-	// Refined street regex to avoid "ulubione" etc.
-	streetRegex := regexp.MustCompile(`(?i)(ul\.|al\.|pl\.|ulica|aleja|plac)\s+[A-ZĄĆĘŁŃÓŚŹŻ]`)
-
 	rawAddress := ""
 	doc.Find("address, .contact-info, .address, .contact, footer p, footer div").EachWithBreak(func(i int, s *goquery.Selection) bool {
 		txt := strings.TrimSpace(s.Text())
@@ -145,8 +149,7 @@ func geocodeDiscoveredAddress(info *DiscoveredCantor, rawAddress string) {
 	info.Address = rawAddress
 	// Clean the address (remove multiple spaces, newlines)
 	rawAddress = strings.ReplaceAll(rawAddress, "\n", " ")
-	re := regexp.MustCompile(`\s+`)
-	rawAddress = re.ReplaceAllString(rawAddress, " ")
+	rawAddress = whitespaceRegex.ReplaceAllString(rawAddress, " ")
 
 	// Geocode with Nominatim (OSM).
 	lat, lon, err := GeocodeAddress(rawAddress)
@@ -259,8 +262,7 @@ func cleanHeuristicName(title, link string) string {
 						lastSegment = strings.TrimSuffix(lastSegment, ext)
 					}
 
-					reNum := regexp.MustCompile(`^\d+-`)
-					lastSegment = reNum.ReplaceAllString(lastSegment, "")
+					lastSegment = leadingNumPrefixRegex.ReplaceAllString(lastSegment, "")
 
 					genericSegments := map[string]bool{
 						"adres": true, "kantor": true, "kantory": true, "waluty": true, "wymiana": true,
@@ -297,8 +299,7 @@ func cleanHeuristicName(title, link string) string {
 		}
 	}
 
-	re := regexp.MustCompile(`\s+`)
-	bestPart = re.ReplaceAllString(strings.TrimSpace(bestPart), " ")
+	bestPart = whitespaceRegex.ReplaceAllString(strings.TrimSpace(bestPart), " ")
 
 	if len(bestPart) > 45 {
 		bestPart = bestPart[:42] + "..."
@@ -363,12 +364,20 @@ func HeuristicScrape(ctx context.Context, url, targetCurrency string) (ScrapeRes
 	targetCurrency = strings.ToUpper(strings.TrimSpace(targetCurrency))
 
 	// Strategy 1: Find tables and analyze their structure (Fastest)
-	results := analyzeTables(doc, targetCurrency)
+	results := deduplicateHeuristicResults(analyzeTables(doc, targetCurrency))
 	if len(results) > 0 {
-		res := results[0].ScrapeResult
+		chosen := results[0]
+		if len(results) > 1 {
+			if picked, ok := SelectBestRateCandidate(ctx, doc, targetCurrency, results); ok {
+				chosen = picked
+			}
+		}
+		res := chosen.ScrapeResult
 		if ok, buy, sell := sanitizePairForCurrency(targetCurrency, res.BuyRate, res.SellRate); ok {
 			res.BuyRate, res.SellRate = buy, sell
-			res.UsedScraperType = "heuristic"
+			if res.UsedScraperType == "" {
+				res.UsedScraperType = "heuristic"
+			}
 			return res, nil
 		}
 		log.Printf("HeuristicScrape (table): rejected out-of-range %s pair %s/%s", targetCurrency, res.BuyRate, res.SellRate)
@@ -385,12 +394,21 @@ func HeuristicScrape(ctx context.Context, url, targetCurrency string) (ScrapeRes
 		log.Printf("HeuristicScrape (fallback): rejected out-of-range %s pair %s/%s", targetCurrency, res.BuyRate, res.SellRate)
 	}
 
-	// Strategy 3: offline LLM only when explicitly enabled via GIX_ENABLE_LLM_FALLBACK=1.
-	// Local Ollama timeouts otherwise stall discovery for 12–45s on static business-card sites.
+	// Strategy 3: Generative LLM fallback only when explicitly enabled via GIX_ENABLE_LLM_FALLBACK=1.
+	// When Gemini Decision 1 is active, use it as a fast (~200ms, $0 output) gatekeeper first so
+	// business-card pages without rates never stall Ollama or burn generative tokens.
 	if !llmFallbackCurrency(targetCurrency) || strings.TrimSpace(os.Getenv("GIX_ENABLE_LLM_FALLBACK")) != "1" {
 		return ScrapeResult{}, fmt.Errorf("heuristics miss for %s", url)
 	}
-	log.Printf("Heuristics miss %s [%s] — offline LLM (%s/%s)", url, targetCurrency, llmProvider(), ollamaModel())
+	if IsDecisionEngineEnabled() {
+		if triage, tErr := EvaluateCantorPage(ctx, doc); tErr == nil && triage.SkipGenerativeLLM {
+			log.Printf("Gemini Decision 1 gatekeeper skipped LLM fallback for %s (has_rates=%.2f, conf=%.2f)", url, triage.HasRatesProb, triage.HasRatesConf)
+			return ScrapeResult{}, fmt.Errorf("decision gatekeeper: page has no live rates (%s)", url)
+		} else if tErr != nil {
+			log.Printf("Gemini Decision 1 gatekeeper unavailable (%v); continuing to LLM fallback", tErr)
+		}
+	}
+	log.Printf("Heuristics miss %s [%s] — generative LLM fallback (%s)", url, targetCurrency, llmProvider())
 	llmRes, llmErr := LLMScrapeFallbackWithContext(ctx, doc, targetCurrency)
 	if llmErr != nil {
 		return ScrapeResult{}, llmErr
@@ -400,6 +418,23 @@ func HeuristicScrape(ctx context.Context, url, targetCurrency string) (ScrapeRes
 		return llmRes, nil
 	}
 	return ScrapeResult{}, fmt.Errorf("LLM pair out of range for %s: %s/%s", targetCurrency, llmRes.BuyRate, llmRes.SellRate)
+}
+
+func deduplicateHeuristicResults(in []HeuristicResult) []HeuristicResult {
+	if len(in) <= 1 {
+		return in
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]HeuristicResult, 0, len(in))
+	for _, r := range in {
+		key := r.BuyRate + "|" + r.SellRate
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, r)
+	}
+	return out
 }
 
 func llmFallbackCurrency(code string) bool {
@@ -521,16 +556,13 @@ func fallbackRowSearch(doc *goquery.Document, target string) (ScrapeResult, erro
 			rawText := curr.Text()
 			rawText = strings.ReplaceAll(rawText, ",", ".")
 
-			reLetter := regexp.MustCompile(`[a-zA-Z:\-]+`)
-			rawText = reLetter.ReplaceAllString(rawText, " ")
+			rawText = nonRateLettersRegex.ReplaceAllString(rawText, " ")
 
-			reConcat1 := regexp.MustCompile(`(\d+\.\d{3,4})(\d+\.\d+)`)
 			for i := 0; i < 3; i++ {
-				rawText = reConcat1.ReplaceAllString(rawText, "$1 $2")
+				rawText = concatRateLongRegex.ReplaceAllString(rawText, "$1 $2")
 			}
-			reConcat2 := regexp.MustCompile(`(\d+\.\d{2})(\d+\.\d+)`)
 			for i := 0; i < 3; i++ {
-				rawText = reConcat2.ReplaceAllString(rawText, "$1 $2")
+				rawText = concatRateShortRegex.ReplaceAllString(rawText, "$1 $2")
 			}
 
 			matches = numberRegex.FindAllString(rawText, -1)
@@ -588,8 +620,26 @@ func hasCurrencyToken(text, code string) bool {
 	if code == "" {
 		return false
 	}
-	re := regexp.MustCompile(`(^|[^A-Z0-9])` + regexp.QuoteMeta(code) + `([^A-Z0-9]|$)`)
-	return re.MatchString(strings.ToUpper(text))
+	upper := strings.ToUpper(text)
+	offset := 0
+	for {
+		idx := strings.Index(upper[offset:], code)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(code)
+		leftOK := start == 0 || !isASCIIAlnum(upper[start-1])
+		rightOK := end == len(upper) || !isASCIIAlnum(upper[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func isASCIIAlnum(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 // expectedPLNRange is a sanity band for kantor quotes vs PLN (unit rate, not per-100).

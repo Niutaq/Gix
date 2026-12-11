@@ -13,7 +13,8 @@ const (
 	ScraperStatic    ScraperType = "static"
 	ScraperHeuristic ScraperType = "heuristic"
 	ScraperDiscovery ScraperType = "discovery" // e.g., Geocoding/URL Analysis
-	ScraperLLM       ScraperType = "llm"       // AI-powered operations (offline Ollama by default)
+	ScraperDecision  ScraperType = "decision"  // Gemini Decision 1 (zero-output-token routing/selection)
+	ScraperLLM       ScraperType = "llm"       // Generative AI extraction fallback (Ollama or Gemini Interactions)
 )
 
 // GlobalStats tracks real-time performance metrics
@@ -69,11 +70,12 @@ type UnitCost struct {
 
 // ResourceRates defines hourly costs for resources.
 type ResourceRates struct {
-	CPUCoreHour      float64
-	RAMGBHour        float64
-	HeuristicPremium float64
-	ExternalAPICost  float64
-	AITokenCost      float64 // Cost per AI request (estimated)
+	CPUCoreHour       float64
+	RAMGBHour         float64
+	HeuristicPremium  float64
+	ExternalAPICost   float64
+	DecisionTokenCost float64 // Gemini Decision 1 (~$0.10/1M input tokens, $0 output tokens)
+	AITokenCost       float64 // Cost per generative AI request (estimated)
 	// Legacy fields kept for API compatibility (historical DO profile)
 	DropletStandardBasic float64
 	LoadBalancerStandard float64
@@ -86,9 +88,10 @@ var DefaultRates = ResourceRates{
 	RAMGBHour:            0.003,
 	HeuristicPremium:     1.5,
 	ExternalAPICost:      0.0001,
-	AITokenCost:          0.00005, // local Ollama unit estimate (electricity/amortization, not cloud tokens)
-	DropletStandardBasic: 0.00893, // legacy DO reference
-	LoadBalancerStandard: 0.02232, // legacy DO reference
+	DecisionTokenCost:    0.000001, // ~10k input tokens * $0.10/1M ($0 output)
+	AITokenCost:          0.00005,  // generative LLM unit estimate
+	DropletStandardBasic: 0.00893,  // legacy DO reference
+	LoadBalancerStandard: 0.02232,  // legacy DO reference
 }
 
 // Summary describes the active FinOps profile (local CNCF stack by default).
@@ -110,6 +113,8 @@ func (r ResourceRates) CalculateTaskCost(st ScraperType, duration time.Duration,
 		baseCost *= r.HeuristicPremium
 	case ScraperDiscovery:
 		baseCost += r.ExternalAPICost
+	case ScraperDecision:
+		baseCost += r.DecisionTokenCost
 	case ScraperLLM:
 		baseCost += r.AITokenCost
 	}

@@ -432,10 +432,11 @@ func safeCoordKey(coord string) string {
 }
 
 const (
-	osmTagStreet      = "addr:street"
-	osmTagHouseNumber = "addr:housenumber"
-	kantorPrefix      = "Kantor "
-	kantorDotPrefix   = "Kantor · "
+	osmTagStreet         = "addr:street"
+	osmTagHouseNumber    = "addr:housenumber"
+	osmTagContactWebsite = "contact:website"
+	kantorPrefix         = "Kantor "
+	kantorDotPrefix      = "Kantor · "
 )
 
 type osmCantorPOI struct {
@@ -861,7 +862,7 @@ func buildNominatimCandidate(r nominatimPlace, lat, lon float64) osmCantorPOI {
 	if isExchangeAmenityType(r.Type) {
 		tags["amenity"] = r.Type
 	}
-	for _, k := range []string{"website", "contact:website", "url", "contact:url"} {
+	for _, k := range []string{"website", osmTagContactWebsite, "url", "contact:url"} {
 		if w := strings.TrimSpace(r.ExtraTags[k]); w != "" {
 			tags["website"] = w
 			break
@@ -1232,7 +1233,7 @@ func (s *citySearch) focusMap(lat, lon float64) {
 func countCantorsWithWebsite(cantors []osmCantorPOI) int {
 	n := 0
 	for _, c := range cantors {
-		if c.Tags != nil && (c.Tags["website"] != "" || c.Tags["contact:website"] != "") {
+		if c.Tags != nil && (c.Tags["website"] != "" || c.Tags[osmTagContactWebsite] != "") {
 			n++
 		}
 	}
@@ -1336,7 +1337,7 @@ func newDiscoveryTarget(c osmCantorPOI, city string) discoveryTarget {
 
 	website := strings.TrimSpace(c.Tags["website"])
 	if website == "" {
-		website = strings.TrimSpace(c.Tags["contact:website"])
+		website = strings.TrimSpace(c.Tags[osmTagContactWebsite])
 	}
 	return discoveryTarget{name: displayName, addr: addr, website: website, lat: c.Lat, lon: c.Lon}
 }
@@ -1457,13 +1458,13 @@ func (s *citySearch) trySearchQuery(rawQuery string, t discoveryTarget, urls *se
 // verifiedPolishCantorFeeds provides live heuristic-scrapeable rate tables for physical cantors in smaller towns
 // whose street booths do not maintain their own live HTML rate table online.
 var verifiedPolishCantorFeeds = []string{
-	"http://www.kantorsupersam.pl/kantor-rzeszow-kursy-walut.php",
+	"https://www.kantorsupersam.pl/kantor-rzeszow-kursy-walut.php",
 	"https://www.kantorrespol.pl/",
 	"https://danexchange.pl/kantor-warszawa-kursy-walut/",
 	"https://kantor.seveeu.com/kursy-walut/",
 	"https://kantorkrakow.pl/pl/",
 	"https://kantorwielopole.pl/pl/kursy-walut/",
-	"http://www.kantorvabanque.pl/",
+	"https://www.kantorvabanque.pl/",
 	"https://nakordoni.eu/pl/exchange/warszawa/kantor-paytion",
 	"https://nakordoni.eu/pl/exchange/warszawa/kantor-redar",
 	"https://nakordoni.eu/pl/exchange/wroclaw/kantor-cent",
@@ -1501,6 +1502,40 @@ func (s *citySearch) discoverViaSearch(t discoveryTarget, index int, urls *seenU
 	}
 }
 
+func isOSMPlaceholder(key string, c *CantorInfo) bool {
+	return strings.HasPrefix(key, "osm_") || strings.EqualFold(c.Strategy, "OSM") || c.ID == 0
+}
+
+func countRealCantorsInCity(cantors map[string]*CantorInfo, cityLat, cityLon float64) int {
+	count := 0
+	hasFocus := cityLat != 0 || cityLon != 0
+	for key, c := range cantors {
+		if c == nil || isOSMPlaceholder(key, c) {
+			continue
+		}
+		if !hasFocus {
+			count++
+			continue
+		}
+		clat, clon := NormalizeLatLon(c.Latitude, c.Longitude)
+		if withinCityRadius(cityLat, cityLon, CalculateDistance(cityLat, cityLon, clat, clon)) {
+			count++
+		}
+	}
+	return count
+}
+
+func deleteOSMPlaceholders(cantors map[string]*CantorInfo) int {
+	removed := 0
+	for key, c := range cantors {
+		if c != nil && isOSMPlaceholder(key, c) {
+			delete(cantors, key)
+			removed++
+		}
+	}
+	return removed
+}
+
 // pruneUnresolvedOSMPins removes leftover OSM placeholder pins (with no rates) once at least one real cantor is available.
 func (s *citySearch) pruneUnresolvedOSMPins() {
 	if s.isStale() {
@@ -1509,29 +1544,10 @@ func (s *citySearch) pruneUnresolvedOSMPins() {
 	cityLat, cityLon := NormalizeLatLon(s.state.UI.MapFocus.CityLat, s.state.UI.MapFocus.CityLon)
 
 	s.state.CantorsMu.Lock()
-	realInCity := 0
-	for key, c := range s.state.Cantors {
-		if c == nil || strings.HasPrefix(key, "osm_") || strings.EqualFold(c.Strategy, "OSM") || c.ID == 0 {
-			continue
-		}
-		if cityLat == 0 && cityLon == 0 {
-			realInCity++
-			continue
-		}
-		clat, clon := NormalizeLatLon(c.Latitude, c.Longitude)
-		if withinCityRadius(cityLat, cityLon, CalculateDistance(cityLat, cityLon, clat, clon)) {
-			realInCity++
-		}
-	}
-
+	realInCity := countRealCantorsInCity(s.state.Cantors, cityLat, cityLon)
 	removed := 0
 	if realInCity > 0 {
-		for key, c := range s.state.Cantors {
-			if c != nil && (strings.HasPrefix(key, "osm_") || strings.EqualFold(c.Strategy, "OSM") || c.ID == 0) {
-				delete(s.state.Cantors, key)
-				removed++
-			}
-		}
+		removed = deleteOSMPlaceholders(s.state.Cantors)
 	}
 	s.state.CantorsMu.Unlock()
 

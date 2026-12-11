@@ -9,7 +9,6 @@ Gix practices **real FinOps** on a **CNCF / FOSS** stack that runs at `$0` for d
 | **Past** | **DigitalOcean** (DOKS + managed DB) | Backend was **deployed and exposed** here while DO credits lasted (~$27/mo vs ~$128/mo AWS EKS estimate at this scale). |
 | **Past** | **Datadog** (APM / tracing) | Used to **analyze** scrapers, API latency, and unit spend; `dd-trace-go` integration remains optional via `DD_*`. |
 | **Now** | Docker Compose + optional **k3d** | No cloud credits needed. FinOps / observability front door: OpenCost, Prometheus, Grafana, TimescaleDB (+ Loki). |
-| **Reference** | `terraform/` (AWS) + Infracost | Kept for IaC cost modelling / learning — not the default deploy target. |
 
 We are not “erasing” DO or Datadog — they validated the product under real hosting and APM. The active choice is to **replace the bill** with CNCF/FOSS equivalents for day-to-day work.
 
@@ -87,7 +86,7 @@ The in-process circuit breaker (`pkg/finops`) blocks providers whose **24h estim
 
 - Paid APM as the primary cost UI (DataDog manifests may still exist; Grafana is the FinOps front door).
 - Default deploys to DigitalOcean or AWS while credits are unavailable.
-- Treating Infracost AWS estimates as “production truth” for this project’s day-to-day FinOps.
+- Unnecessary generative LLM calls on static pages (`gemini-decision-1` gatekeeper + `GIX_ENABLE_LLM_FALLBACK` keep AI unit spend near `$0`).
 
 ## Optional next steps
 

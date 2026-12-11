@@ -22,12 +22,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	_ "net/http/pprof"
+	"net/url"
 	"os"
 	"runtime"
 	"runtime/trace"
-	"strings"
 	"time"
 
 	"gioui.org/app"
@@ -42,15 +43,13 @@ import (
 	"github.com/Niutaq/Gix/pkg/utilities"
 )
 
-const (
-	defaultLocalAPI = "http://127.0.0.1:8080"
-	remoteAPIHost   = "165.227.246.100" // legacy cloud demo for task start:gui:remote
-)
+const defaultLocalAPI = "http://127.0.0.1:8080"
 
 // main is the entry point of the application that initializes configuration, sets up the main window, and starts the app loop.
 func main() {
 	apiBase := flag.String("api", defaultLocalAPI, "API base URL (default: local Gix-API)")
 	tracePath := flag.String("trace", "", "Path to write trace file")
+	pprofAddr := flag.String("pprof", "", "Optional pprof listen address (e.g. 127.0.0.1:6060)")
 	flag.Parse()
 
 	if *tracePath != "" {
@@ -75,8 +74,8 @@ func main() {
 	}
 
 	drpcBase := "localhost:8081"
-	if strings.Contains(base, remoteAPIHost) {
-		drpcBase = remoteAPIHost + ":8081"
+	if parsed, err := url.Parse(base); err == nil && parsed.Hostname() != "" {
+		drpcBase = net.JoinHostPort(parsed.Hostname(), "8081")
 	}
 
 	config := utilities.AppConfig{
@@ -89,13 +88,20 @@ func main() {
 		MapTilerAPIKey: os.Getenv("MAPTILER_API_KEY"),
 	}
 
-	// Start pprof server for performance analysis
-	go func() {
-		log.Println("Pprof server started at localhost:6060")
-		if err := http.ListenAndServe("localhost:6060", nil); err != nil {
-			log.Printf("pprof server failed: %v", err)
-		}
-	}()
+	// Optional pprof server for local performance analysis (disabled by default).
+	if *pprofAddr != "" {
+		addr := *pprofAddr
+		go func() {
+			log.Printf("Pprof server started at %s", addr)
+			srv := &http.Server{
+				Addr:              addr,
+				ReadHeaderTimeout: 10 * time.Second,
+			}
+			if err := srv.ListenAndServe(); err != nil {
+				log.Printf("pprof server failed: %v", err)
+			}
+		}()
+	}
 
 	// Prepare window options
 	opts := []app.Option{

@@ -53,16 +53,15 @@ k8s/.secrets.yaml
 
 /gix-server
 trace.out
-/pkg/scrapers/*_test*.go
 # Binaries and profiling
 cpu.pprof
 gix_linux
 gix-server-bin
 
-# Local FinOps / IaC caches (never commit)
-.localstack/
-terraform/.terraform/
-terraform/.infracost/
-infracost_report.json
+# Local caches, state, and private artifacts (never commit)
+*.tfstate
+*.tfstate.*
+saved_entitlements.plist
+.rules
 local_development.txt
 bin/

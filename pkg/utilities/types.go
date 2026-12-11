@@ -15,6 +15,7 @@ import (
 	pb "github.com/Niutaq/Gix/api/proto/v1"
 	"github.com/Niutaq/Gix/pkg/search"
 	"github.com/Niutaq/Gix/pkg/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // CantorInfo holds information about a cantor.
@@ -299,11 +300,8 @@ func (s *AppState) HistorySnapshot() *pb.HistoryResponse {
 	if s.History == nil {
 		return nil
 	}
-	copied := *s.History
-	if s.History.Points != nil {
-		copied.Points = append([]*pb.HistoryPoint(nil), s.History.Points...)
-	}
-	return &copied
+	cloned, _ := proto.Clone(s.History).(*pb.HistoryResponse)
+	return cloned
 }
 
 func (s *AppState) SetFinOpsStatus(status FinOpsStatus) {

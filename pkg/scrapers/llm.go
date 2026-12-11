@@ -33,7 +33,12 @@ var (
 //   LLM_PROVIDER=ollama|gemini|auto   (default: ollama)
 //   OLLAMA_URL=http://127.0.0.1:11434
 //   OLLAMA_MODEL=llama3.2
-//   GEMINI_API_KEY=...                (legacy cloud only)
+//   GEMINI_API_KEY=...                (enables Gemini Decision 1 gatekeeper + Interactions API fallback)
+//   GEMINI_MODEL=gemini-3.5-flash-lite
+
+const defaultGeminiModel = "gemini-3.5-flash-lite"
+
+var geminiInteractionsEndpoint = "https://generativelanguage.googleapis.com/v1/interactions"
 
 func llmProvider() string {
 	p := strings.ToLower(strings.TrimSpace(os.Getenv("LLM_PROVIDER")))
@@ -59,6 +64,13 @@ func ollamaModel() string {
 	return "llama3.2"
 }
 
+func geminiModel() string {
+	if m := strings.TrimSpace(os.Getenv("GEMINI_MODEL")); m != "" {
+		return m
+	}
+	return defaultGeminiModel
+}
+
 type ollamaGenerateRequest struct {
 	Model  string `json:"model"`
 	Prompt string `json:"prompt"`
@@ -70,31 +82,27 @@ type ollamaGenerateResponse struct {
 	Response string `json:"response"`
 }
 
-type geminiRequest struct {
-	Contents         []geminiContent         `json:"contents"`
-	GenerationConfig *geminiGenerationConfig `json:"generationConfig,omitempty"`
+type geminiInteractionRequest struct {
+	Model          string                `json:"model"`
+	Input          string                `json:"input"`
+	Store          bool                  `json:"store"`
+	ResponseFormat *geminiResponseFormat `json:"response_format,omitempty"`
 }
 
-type geminiContent struct {
-	Parts []geminiPart `json:"parts"`
+type geminiResponseFormat struct {
+	Type     string         `json:"type"`
+	MIMEType string         `json:"mime_type,omitempty"`
+	Schema   map[string]any `json:"schema,omitempty"`
 }
 
-type geminiPart struct {
-	Text string `json:"text"`
-}
-
-type geminiGenerationConfig struct {
-	ResponseMIMEType string `json:"responseMimeType,omitempty"`
-}
-
-type geminiResponse struct {
-	Candidates []struct {
-		Content struct {
-			Parts []struct {
-				Text string `json:"text"`
-			} `json:"parts"`
+type geminiInteractionResponse struct {
+	Steps []struct {
+		Type    string `json:"type"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
 		} `json:"content"`
-	} `json:"candidates"`
+	} `json:"steps"`
 }
 
 func callLLM(ctx context.Context, prompt string, jsonMode bool) (string, string, error) {
@@ -189,24 +197,36 @@ func callOllama(ctx context.Context, prompt string, jsonMode bool) (string, erro
 }
 
 func callGemini(ctx context.Context, prompt string, jsonMode bool) (string, error) {
-	apiKey := os.Getenv("GEMINI_API_KEY")
+	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
 	if apiKey == "" {
-		return "", fmt.Errorf("GEMINI_API_KEY not set (legacy cloud provider)")
+		return "", fmt.Errorf("GEMINI_API_KEY not set")
 	}
 
-	reqBody := geminiRequest{
-		Contents: []geminiContent{{Parts: []geminiPart{{Text: prompt}}}},
+	reqBody := geminiInteractionRequest{
+		Model: geminiModel(),
+		Input: prompt,
+		Store: false,
 	}
 	if jsonMode {
-		reqBody.GenerationConfig = &geminiGenerationConfig{ResponseMIMEType: mimeJSON}
+		reqBody.ResponseFormat = &geminiResponseFormat{
+			Type:     "text",
+			MIMEType: mimeJSON,
+			Schema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"buy":  map[string]any{"type": "string"},
+					"sell": map[string]any{"type": "string"},
+				},
+				"required": []string{"buy", "sell"},
+			},
+		}
 	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
 		return "", err
 	}
 
-	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, geminiInteractionsEndpoint, bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
@@ -220,18 +240,42 @@ func callGemini(ctx context.Context, prompt string, jsonMode bool) (string, erro
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("gemini status: %d", resp.StatusCode)
-	}
-
-	var geminiResp geminiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&geminiResp); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
 		return "", err
 	}
-	if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("gemini status %d: %s", resp.StatusCode, truncate(string(raw), 200))
+	}
+
+	var interactionResp geminiInteractionResponse
+	if err := json.Unmarshal(raw, &interactionResp); err != nil {
+		return "", err
+	}
+	text := extractInteractionOutputText(interactionResp)
+	if text == "" {
 		return "", fmt.Errorf("gemini returned empty response")
 	}
-	return geminiResp.Candidates[0].Content.Parts[0].Text, nil
+	return text, nil
+}
+
+func extractInteractionOutputText(resp geminiInteractionResponse) string {
+	var b strings.Builder
+	for i := len(resp.Steps) - 1; i >= 0; i-- {
+		step := resp.Steps[i]
+		if step.Type != "model_output" {
+			continue
+		}
+		for _, part := range step.Content {
+			if part.Type == "text" && part.Text != "" {
+				b.WriteString(part.Text)
+			}
+		}
+		if b.Len() > 0 {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func truncate(s string, n int) string {

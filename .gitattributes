@@ -1,1 +1,22 @@
-demos/*.mov filter=lfs diff=lfs merge=lfs -text
+* text=auto eol=lf
+
+*.go text
+*.md text
+*.json text
+*.yml text
+*.yaml text
+*.toml text
+*.xml text
+*.svg text
+*.sql text
+*.sh text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.mp4 binary
+*.ico binary
+*.ttf binary
+*.syso binary

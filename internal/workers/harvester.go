@@ -26,7 +26,7 @@ func StartBackgroundHarvester(app *infrastructure.AppState) {
 }
 
 func Harvest(app *infrastructure.AppState, currencies []string) {
-	log.Println("Background Harvest: Starting parallel collection cycle...")
+	log.Println("Background Harvest: Starting collection cycle...")
 	ctx := context.Background()
 
 	cantors, err := FetchAllCantors(ctx, app.DB)
@@ -36,11 +36,12 @@ func Harvest(app *infrastructure.AppState, currencies []string) {
 	}
 
 	for _, ci := range cantors {
+		time.Sleep(500 * time.Millisecond)
 		for _, curr := range currencies {
 			ProcessCantorCurrency(ctx, app, ci, curr)
 		}
 	}
-	log.Println("Background Harvest: Sequential cycle completed.")
+	log.Println("Background Harvest: Collection cycle completed.")
 }
 
 func FetchAllCantors(ctx context.Context, db *pgxpool.Pool) ([]infrastructure.CantorInfo, error) {
@@ -63,7 +64,6 @@ func FetchAllCantors(ctx context.Context, db *pgxpool.Pool) ([]infrastructure.Ca
 
 func ProcessCantorCurrency(ctx context.Context, app *infrastructure.AppState, ci infrastructure.CantorInfo, curr string) {
 	start := time.Now()
-	time.Sleep(500 * time.Millisecond)
 
 	_, rates, err := services.ScrapeAndProcess(ctx, app, ci, ci.ID, curr)
 	duration := time.Since(start)

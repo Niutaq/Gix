@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS provider_unit_costs (
     provider_id VARCHAR(50) NOT NULL,
     scraper_type VARCHAR(20) NOT NULL,
     duration_ms BIGINT NOT NULL,
-    estimated_cost_usd NUMERIC(15, 10) NOT NULL,
+    estimated_cost_usd NUMERIC(18, 9) NOT NULL,
     trace_id VARCHAR(100),
     service_category VARCHAR(50),
     resource_name VARCHAR(100)
@@ -59,6 +59,3 @@ SELECT create_hypertable('focus_cost_records', 'time', if_not_exists => TRUE);
 SELECT add_retention_policy('rates', INTERVAL '30 days', if_not_exists => TRUE);
 SELECT add_retention_policy('provider_unit_costs', INTERVAL '60 days', if_not_exists => TRUE);
 SELECT add_retention_policy('focus_cost_records', INTERVAL '90 days', if_not_exists => TRUE);
-
--- Clean up data (optional, for development)
-TRUNCATE TABLE rates, cantors RESTART IDENTITY CASCADE;

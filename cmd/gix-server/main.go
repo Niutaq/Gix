@@ -73,10 +73,17 @@ func main() {
 		if os.Getenv("GEMINI_API_KEY") == "" {
 			log.Printf("[LLM] Warning: LLM_PROVIDER=gemini but GEMINI_API_KEY is empty")
 		} else {
-			log.Printf("[LLM] Legacy cloud Gemini configured")
+			model := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
+			if model == "" {
+				model = "gemini-3.5-flash-lite"
+			}
+			log.Printf("[LLM] Gemini Interactions API configured (model=%s)", model)
 		}
 	default:
 		log.Printf("[LLM] Unknown LLM_PROVIDER=%q — defaulting to ollama", provider)
+	}
+	if os.Getenv("GEMINI_API_KEY") != "" && strings.TrimSpace(os.Getenv("GIX_DECISION_ENABLED")) != "0" {
+		log.Printf("[LLM] Gemini Decision 1 gatekeeper active (model=gemini-decision-1, zero-output-token routing)")
 	}
 
 	dbpool, err := infrastructure.ConnectToDB(ctx, databaseURL)
@@ -158,8 +165,12 @@ func main() {
 	r := api.SetupRouter(appState)
 
 	srv := &http.Server{
-		Addr:    ":8080",
-		Handler: r,
+		Addr:              ":8080",
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {

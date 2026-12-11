@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="appicon.png" alt="Gix Logo" width="150" />
+  <img src="pkg/utilities/res/appicon.png" alt="Gix Logo" width="150" />
   <h1>Gix</h1>
 </div>
 
@@ -50,8 +50,7 @@ Gix was **analyzed and operated** with commercial tooling before the FOSS pivot 
 **Current default path** (no paid cloud bill):
 
 1. Docker Compose — TimescaleDB, Redis, NATS, Ollama
-2. Optional k3d + OpenCost + Grafana — cluster FinOps
-3. Terraform / Infracost under `terraform/` — IaC cost modelling reference only
+2. Optional k3d + OpenCost + Grafana — cluster FinOps & FOCUS showback
 
 Legacy helpers stay available but are archival: `task deploy:do` (DigitalOcean), Datadog agent manifests / `DD_*` env when you explicitly want that stack. Day-to-day development and demos target **CNCF / FOSS**.
 
@@ -153,22 +152,29 @@ task finops:down        # stop background procs from task up
 
 Do **not** point sync at `:9090` — that serves the UI, not the allocation API.
 
-## Offline LLM
+## Offline LLM & Gemini Decision 1
 
-Scrapers use heuristics first; on failure they call **Ollama** locally (`LLM_PROVIDER=ollama`).
+Scrapers run deterministic heuristics first (`$0`, sub-millisecond). On ambiguity or miss, Gix supports a **tiered FinOps AI pipeline**:
+
+1. **Tier 1 — Heuristics (`Go` + `goquery`)**: fast table/row parsing with PLN sanity bands.
+2. **Tier 2 — Gemini Decision 1 (`gemini-decision-1`, optional)**: when `GEMINI_API_KEY` is set, the Decisions API (`POST /v1beta/decisions`, **0 output tokens**, ~200 ms) acts as a calibrated gatekeeper (skipping static business-card sites without rates) and selects the best retail buy/sell pair when multiple heuristic candidates exist.
+3. **Tier 3 — Generative fallback (opt-in via `GIX_ENABLE_LLM_FALLBACK=1`)**: local **Ollama** by default (`LLM_PROVIDER=ollama`), or **Gemini Interactions API** (`gemini-3.5-flash-lite`) when `LLM_PROVIDER=gemini` or `auto`.
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `LLM_PROVIDER` | `ollama` | `ollama` \| `gemini` (legacy) \| `auto` |
+| `LLM_PROVIDER` | `ollama` | `ollama` \| `gemini` \| `auto` |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama HTTP API |
 | `OLLAMA_MODEL` | `llama3.2` | Model name for `task llm:pull` |
+| `GIX_ENABLE_LLM_FALLBACK` | `0` | Set to `1` to enable generative fallback on EUR/USD misses |
+| `GEMINI_API_KEY` | *(empty)* | Enables `gemini-decision-1` routing + optional Gemini Interactions API |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Generative model for Gemini Interactions API |
+| `GIX_DECISION_ENABLED` | `1` | Set to `0` to disable `gemini-decision-1` even when `GEMINI_API_KEY` is set |
+| `GIX_DECISION_MIN_CONFIDENCE` | `0.75` | Minimum calibrated confidence for automatic decisions |
 
 ```bash
 task llm:up      # docker compose up -d ollama
 task llm:pull    # ollama pull $OLLAMA_MODEL
 ```
-
-Legacy cloud: set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=...` only if you explicitly want that path.
 
 ## Useful commands
 
