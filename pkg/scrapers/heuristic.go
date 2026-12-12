@@ -354,6 +354,72 @@ func GeocodeAddress(address string) (float64, float64, error) {
 	return lat, lon, nil
 }
 
+func tryTableStrategy(ctx context.Context, doc *goquery.Document, targetCurrency string) (ScrapeResult, bool) {
+	results := deduplicateHeuristicResults(analyzeTables(doc, targetCurrency))
+	if len(results) == 0 {
+		return ScrapeResult{}, false
+	}
+	chosen := results[0]
+	if len(results) > 1 {
+		if picked, ok := SelectBestRateCandidate(ctx, doc, targetCurrency, results); ok {
+			chosen = picked
+		}
+	}
+	res := chosen.ScrapeResult
+	ok, buy, sell := sanitizePairForCurrency(targetCurrency, res.BuyRate, res.SellRate)
+	if !ok {
+		log.Printf("HeuristicScrape (table): rejected out-of-range %s pair %s/%s", targetCurrency, res.BuyRate, res.SellRate)
+		return ScrapeResult{}, false
+	}
+	res.BuyRate, res.SellRate = buy, sell
+	if res.UsedScraperType == "" {
+		res.UsedScraperType = "heuristic"
+	}
+	return res, true
+}
+
+func tryFallbackRowStrategy(doc *goquery.Document, targetCurrency string) (ScrapeResult, bool) {
+	res, err := fallbackRowSearch(doc, targetCurrency)
+	if err != nil {
+		return ScrapeResult{}, false
+	}
+	ok, buy, sell := sanitizePairForCurrency(targetCurrency, res.BuyRate, res.SellRate)
+	if !ok {
+		log.Printf("HeuristicScrape (fallback): rejected out-of-range %s pair %s/%s", targetCurrency, res.BuyRate, res.SellRate)
+		return ScrapeResult{}, false
+	}
+	res.BuyRate, res.SellRate = buy, sell
+	res.UsedScraperType = "heuristic"
+	return res, true
+}
+
+func tryLLMFallbackStrategy(ctx context.Context, doc *goquery.Document, url, targetCurrency string) (ScrapeResult, error) {
+	if !llmFallbackCurrency(targetCurrency) || strings.TrimSpace(os.Getenv("GIX_ENABLE_LLM_FALLBACK")) != "1" {
+		return ScrapeResult{}, fmt.Errorf("heuristics miss for %s", url)
+	}
+	if IsDecisionEngineEnabled() {
+		triage, tErr := EvaluateCantorPage(ctx, doc)
+		if tErr == nil && triage.SkipGenerativeLLM {
+			log.Printf("Gemini Decision 1 gatekeeper skipped LLM fallback for %s (has_rates=%.2f, conf=%.2f)", url, triage.HasRatesProb, triage.HasRatesConf)
+			return ScrapeResult{}, fmt.Errorf("decision gatekeeper: page has no live rates (%s)", url)
+		}
+		if tErr != nil {
+			log.Printf("Gemini Decision 1 gatekeeper unavailable (%v); continuing to LLM fallback", tErr)
+		}
+	}
+	log.Printf("Heuristics miss %s [%s] -> generative LLM fallback (%s)", url, targetCurrency, llmProvider())
+	llmRes, llmErr := LLMScrapeFallbackWithContext(ctx, doc, targetCurrency)
+	if llmErr != nil {
+		return ScrapeResult{}, llmErr
+	}
+	ok, buy, sell := sanitizePairForCurrency(targetCurrency, llmRes.BuyRate, llmRes.SellRate)
+	if !ok {
+		return ScrapeResult{}, fmt.Errorf("LLM pair out of range for %s: %s/%s", targetCurrency, llmRes.BuyRate, llmRes.SellRate)
+	}
+	llmRes.BuyRate, llmRes.SellRate = buy, sell
+	return llmRes, nil
+}
+
 // HeuristicScrape attempts to find exchange rates on any page without prior knowledge of its structure
 func HeuristicScrape(ctx context.Context, url, targetCurrency string) (ScrapeResult, error) {
 	doc, err := fetchDocument(ctx, url)
@@ -362,62 +428,13 @@ func HeuristicScrape(ctx context.Context, url, targetCurrency string) (ScrapeRes
 	}
 
 	targetCurrency = strings.ToUpper(strings.TrimSpace(targetCurrency))
-
-	// Strategy 1: Find tables and analyze their structure (Fastest)
-	results := deduplicateHeuristicResults(analyzeTables(doc, targetCurrency))
-	if len(results) > 0 {
-		chosen := results[0]
-		if len(results) > 1 {
-			if picked, ok := SelectBestRateCandidate(ctx, doc, targetCurrency, results); ok {
-				chosen = picked
-			}
-		}
-		res := chosen.ScrapeResult
-		if ok, buy, sell := sanitizePairForCurrency(targetCurrency, res.BuyRate, res.SellRate); ok {
-			res.BuyRate, res.SellRate = buy, sell
-			if res.UsedScraperType == "" {
-				res.UsedScraperType = "heuristic"
-			}
-			return res, nil
-		}
-		log.Printf("HeuristicScrape (table): rejected out-of-range %s pair %s/%s", targetCurrency, res.BuyRate, res.SellRate)
+	if res, ok := tryTableStrategy(ctx, doc, targetCurrency); ok {
+		return res, nil
 	}
-
-	// Strategy 2: Look for list-like structures (divs, spans) using Regex/Fallback (Fast)
-	res, err := fallbackRowSearch(doc, targetCurrency)
-	if err == nil {
-		if ok, buy, sell := sanitizePairForCurrency(targetCurrency, res.BuyRate, res.SellRate); ok {
-			res.BuyRate, res.SellRate = buy, sell
-			res.UsedScraperType = "heuristic"
-			return res, nil
-		}
-		log.Printf("HeuristicScrape (fallback): rejected out-of-range %s pair %s/%s", targetCurrency, res.BuyRate, res.SellRate)
+	if res, ok := tryFallbackRowStrategy(doc, targetCurrency); ok {
+		return res, nil
 	}
-
-	// Strategy 3: Generative LLM fallback only when explicitly enabled via GIX_ENABLE_LLM_FALLBACK=1.
-	// When Gemini Decision 1 is active, use it as a fast (~200ms, $0 output) gatekeeper first so
-	// business-card pages without rates never stall Ollama or burn generative tokens.
-	if !llmFallbackCurrency(targetCurrency) || strings.TrimSpace(os.Getenv("GIX_ENABLE_LLM_FALLBACK")) != "1" {
-		return ScrapeResult{}, fmt.Errorf("heuristics miss for %s", url)
-	}
-	if IsDecisionEngineEnabled() {
-		if triage, tErr := EvaluateCantorPage(ctx, doc); tErr == nil && triage.SkipGenerativeLLM {
-			log.Printf("Gemini Decision 1 gatekeeper skipped LLM fallback for %s (has_rates=%.2f, conf=%.2f)", url, triage.HasRatesProb, triage.HasRatesConf)
-			return ScrapeResult{}, fmt.Errorf("decision gatekeeper: page has no live rates (%s)", url)
-		} else if tErr != nil {
-			log.Printf("Gemini Decision 1 gatekeeper unavailable (%v); continuing to LLM fallback", tErr)
-		}
-	}
-	log.Printf("Heuristics miss %s [%s] — generative LLM fallback (%s)", url, targetCurrency, llmProvider())
-	llmRes, llmErr := LLMScrapeFallbackWithContext(ctx, doc, targetCurrency)
-	if llmErr != nil {
-		return ScrapeResult{}, llmErr
-	}
-	if ok, buy, sell := sanitizePairForCurrency(targetCurrency, llmRes.BuyRate, llmRes.SellRate); ok {
-		llmRes.BuyRate, llmRes.SellRate = buy, sell
-		return llmRes, nil
-	}
-	return ScrapeResult{}, fmt.Errorf("LLM pair out of range for %s: %s/%s", targetCurrency, llmRes.BuyRate, llmRes.SellRate)
+	return tryLLMFallbackStrategy(ctx, doc, url, targetCurrency)
 }
 
 func deduplicateHeuristicResults(in []HeuristicResult) []HeuristicResult {

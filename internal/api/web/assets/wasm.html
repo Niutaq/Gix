@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0e1014" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -88,74 +88,77 @@
     <div class="gix-err" id="gixErr"></div>
   </div>
   <script src="/wasm_exec.js"></script>
-  <script>
-    (async () => {
-      if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.register("/sw.js").catch(() => {});
-      }
-      const fill = document.getElementById("gixFill");
-      const sub = document.getElementById("gixSub");
-      const errBox = document.getElementById("gixErr");
-      const boot = document.getElementById("gix-boot");
+  <script type="module">
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    const fill = document.getElementById("gixFill");
+    const sub = document.getElementById("gixSub");
+    const errBox = document.getElementById("gixErr");
+    const boot = document.getElementById("gix-boot");
 
-      const hideBoot = () => {
-        boot.classList.add("done");
-        setTimeout(() => boot.remove(), 300);
-      };
+    const hideBoot = () => {
+      boot.classList.add("done");
+      setTimeout(() => boot.remove(), 300);
+    };
 
-      try {
-        const go = new Go();
-        const resp = await fetch("/gix.wasm");
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
+    try {
+      const go = new globalThis.Go();
+      const resp = await fetch("/gix.wasm");
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
 
-        const total = Number(resp.headers.get("Content-Length") || 0);
-        let bytes;
-        if (resp.body && total > 0) {
-          const reader = resp.body.getReader();
-          const chunks = [];
-          let loaded = 0;
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            chunks.push(value);
-            loaded += value.length;
-            const pct = Math.min(92, Math.max(12, Math.round((loaded / total) * 90)));
-            fill.style.width = pct + "%";
-          }
-          const merged = new Uint8Array(loaded);
-          let off = 0;
-          for (const c of chunks) {
-            merged.set(c, off);
-            off += c.length;
-          }
-          bytes = merged.buffer;
-        } else {
-          fill.style.width = "65%";
-          bytes = await resp.arrayBuffer();
+      const total = Number(resp.headers.get("Content-Length") || 0);
+      let bytes;
+      if (resp.body && total > 0) {
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.length;
+          const pct = Math.min(92, Math.max(12, Math.round((loaded / total) * 90)));
+          fill.style.width = pct + "%";
         }
-
-        fill.style.width = "96%";
-        sub.textContent = "Starting WebGL UI...";
-        const result = await WebAssembly.instantiate(bytes, go.importObject);
-        fill.style.width = "100%";
-
-        // Hide splash once Gio mounts its canvas
-        const obs = new MutationObserver(() => {
-          if (document.querySelector("canvas")) {
-            obs.disconnect();
-            hideBoot();
-          }
-        });
-        obs.observe(document.body, { childList: true, subtree: true });
-        setTimeout(hideBoot, 1500);
-
-        go.run(result.instance);
-      } catch (err) {
-        sub.textContent = "Could not start WebGL engine.";
-        errBox.style.display = "block";
-        errBox.innerHTML = String(err) + '<br/><br/><a href="/lite">Open lightweight web mode</a>';
+        const merged = new Uint8Array(loaded);
+        let off = 0;
+        for (const c of chunks) {
+          merged.set(c, off);
+          off += c.length;
+        }
+        bytes = merged.buffer;
+      } else {
+        fill.style.width = "65%";
+        bytes = await resp.arrayBuffer();
       }
-    })();
+
+      fill.style.width = "96%";
+      sub.textContent = "Starting WebGL UI...";
+      const result = await WebAssembly.instantiate(bytes, go.importObject);
+      fill.style.width = "100%";
+
+      const obs = new MutationObserver(() => {
+        if (document.querySelector("canvas")) {
+          obs.disconnect();
+          hideBoot();
+        }
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(hideBoot, 1500);
+
+      void go.run(result.instance);
+    } catch (err) {
+      sub.textContent = "Could not start WebGL engine.";
+      errBox.style.display = "block";
+      const msg = document.createTextNode(String(err));
+      const br1 = document.createElement("br");
+      const br2 = document.createElement("br");
+      const link = document.createElement("a");
+      link.href = "/lite";
+      link.textContent = "Open lightweight web mode";
+      errBox.replaceChildren(msg, br1, br2, link);
+    }
   </script>
 </body>
 </html>

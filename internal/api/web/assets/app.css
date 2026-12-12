@@ -91,7 +91,7 @@ html, body {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  transition: 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .curr-btn:hover { color: var(--text); background: var(--surface-elev); }
 .curr-btn.active {
@@ -280,7 +280,7 @@ html, body {
   justify-content: space-between;
   gap: 14px;
   cursor: pointer;
-  transition: 140ms ease;
+  transition: border-color 140ms ease, transform 140ms ease;
 }
 .cantor-card:hover { border-color: rgba(255, 190, 20, 0.55); transform: translateY(-1px); }
 .cantor-card.selected { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(255, 190, 20, 0.3); }
@@ -374,11 +374,22 @@ html, body {
   height: 30px;
   border-radius: 8px;
   border: none;
-  background: rgba(235, 68, 68, 0.18);
-  color: #ff8a8a;
+  background: #5c1922;
+  color: #ffe4e6;
   font-size: 18px;
   font-weight: 700;
   cursor: pointer;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .cp-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .cp-tab {

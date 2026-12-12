@@ -1986,79 +1986,85 @@ func layoutCantorSelection(gtx layout.Context, window *app.Window, theme *materi
 	)
 }
 
+func layoutDeleteAllButton(gtx layout.Context, window *app.Window, theme *material.Theme, state *AppState, config AppConfig) layout.Dimensions {
+	state.CantorsMu.RLock()
+	n := len(state.Cantors)
+	state.CantorsMu.RUnlock()
+	if n == 0 {
+		return layout.Dimensions{}
+	}
+	if state.UI.DeleteAllButton.Clicked(gtx) {
+		go TriggerDeleteAllCantors(state, config, window)
+	}
+	label := GetTranslation(state.UI.Language, "delete_all_button")
+	if state.UI.IsMobile || gtx.Constraints.Max.X < gtx.Dp(unit.Dp(520)) {
+		label = GetTranslation(state.UI.Language, "delete_all_short")
+	}
+	return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return state.UI.DeleteAllButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			bg := color.NRGBA{R: 210, G: 48, B: 48, A: 255}
+			if state.UI.DeleteAllButton.Hovered() {
+				bg = color.NRGBA{R: 230, G: 58, B: 58, A: 255}
+			}
+			return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+					sz := gtx.Constraints.Min
+					paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(6)).Op(gtx.Ops))
+					return layout.Dimensions{Size: sz}
+				}),
+				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := newCaption(theme, label)
+						lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+						lbl.Font.Weight = font.Bold
+						lbl.TextSize = unit.Sp(11)
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					})
+				}),
+			)
+		})
+	})
+}
+
+func layoutSortChips(gtx layout.Context, theme *material.Theme, state *AppState) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := newCaption(theme, GetTranslation(state.UI.Language, "sort_label"))
+			lbl.Color = applyAlpha(AppColors.Text, 150)
+			return lbl.Layout(gtx)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutSortButton(gtx, theme, state, 0, "NAME", GetTranslation(state.UI.Language, "sort_name"))
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutSortButton(gtx, theme, state, 1, "BUY", GetTranslation(state.UI.Language, "sort_buy"))
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutSortButton(gtx, theme, state, 2, "SELL", GetTranslation(state.UI.Language, "sort_sell"))
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !state.UI.UserLocation.Active {
+				return layout.Dimensions{}
+			}
+			return layoutSortButton(gtx, theme, state, 3, "DIST", GetTranslation(state.UI.Language, "sort_dist"))
+		}),
+	)
+}
+
 // layoutSortBar renders the sort bar for the cantor selection list.
 func layoutSortBar(gtx layout.Context, window *app.Window, theme *material.Theme, state *AppState, config AppConfig) layout.Dimensions {
 	return layout.Inset{Bottom: unit.Dp(12), Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				// Keep sort chips in a wrapping-safe horizontal strip; never starve the delete button.
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := newCaption(theme, GetTranslation(state.UI.Language, "sort_label"))
-						lbl.Color = applyAlpha(AppColors.Text, 150)
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutSortButton(gtx, theme, state, 0, "NAME", GetTranslation(state.UI.Language, "sort_name"))
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutSortButton(gtx, theme, state, 1, "BUY", GetTranslation(state.UI.Language, "sort_buy"))
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutSortButton(gtx, theme, state, 2, "SELL", GetTranslation(state.UI.Language, "sort_sell"))
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !state.UI.UserLocation.Active {
-							return layout.Dimensions{}
-						}
-						return layoutSortButton(gtx, theme, state, 3, "DIST", GetTranslation(state.UI.Language, "sort_dist"))
-					}),
-				)
+				return layoutSortChips(gtx, theme, state)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				state.CantorsMu.RLock()
-				n := len(state.Cantors)
-				state.CantorsMu.RUnlock()
-				if n == 0 {
-					return layout.Dimensions{}
-				}
-				if state.UI.DeleteAllButton.Clicked(gtx) {
-					go TriggerDeleteAllCantors(state, config, window)
-				}
-				label := GetTranslation(state.UI.Language, "delete_all_button")
-				if state.UI.IsMobile || gtx.Constraints.Max.X < gtx.Dp(unit.Dp(520)) {
-					// Short label avoids vertical letter-stack when width is tight.
-					label = GetTranslation(state.UI.Language, "delete_all_short")
-				}
-				return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return state.UI.DeleteAllButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Stack{Alignment: layout.Center}.Layout(gtx,
-							layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-								sz := gtx.Constraints.Min
-								bg := color.NRGBA{R: 210, G: 48, B: 48, A: 255}
-								if state.UI.DeleteAllButton.Hovered() {
-									bg = color.NRGBA{R: 230, G: 58, B: 58, A: 255}
-								}
-								paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(6)).Op(gtx.Ops))
-								return layout.Dimensions{Size: sz}
-							}),
-							layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									lbl := newCaption(theme, label)
-									lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-									lbl.Font.Weight = font.Bold
-									lbl.TextSize = unit.Sp(11)
-									lbl.MaxLines = 1
-									return lbl.Layout(gtx)
-								})
-							}),
-						)
-					})
-				})
+				return layoutDeleteAllButton(gtx, window, theme, state, config)
 			}),
 		)
 	})

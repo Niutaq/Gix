@@ -11,6 +11,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	headerCacheControl = "Cache-Control"
+	cacheNoCache       = "no-cache"
+	contentTypeHTML    = "text/html; charset=utf-8"
+)
+
 //go:embed assets/*
 var assetsFS embed.FS
 
@@ -45,7 +51,7 @@ func RegisterRoutes(r *gin.Engine) {
 		data, _ := fs.ReadFile(sub, name)
 		return func(c *gin.Context) {
 			if cacheControl != "" {
-				c.Header("Cache-Control", cacheControl)
+				c.Header(headerCacheControl, cacheControl)
 			}
 			c.Data(http.StatusOK, contentType, data)
 		}
@@ -55,16 +61,16 @@ func RegisterRoutes(r *gin.Engine) {
 	liteHTML, _ := fs.ReadFile(sub, "index.html")
 
 	r.GET("/", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-cache")
+		c.Header(headerCacheControl, cacheNoCache)
 		if resolveWasmDir() != "" {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", wasmHTML)
+			c.Data(http.StatusOK, contentTypeHTML, wasmHTML)
 			return
 		}
-		c.Data(http.StatusOK, "text/html; charset=utf-8", liteHTML)
+		c.Data(http.StatusOK, contentTypeHTML, liteHTML)
 	})
 	r.GET("/lite", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-cache")
-		c.Data(http.StatusOK, "text/html; charset=utf-8", liteHTML)
+		c.Header(headerCacheControl, cacheNoCache)
+		c.Data(http.StatusOK, contentTypeHTML, liteHTML)
 	})
 	r.GET("/wasm_exec.js", func(c *gin.Context) {
 		dir := resolveWasmDir()
@@ -72,7 +78,7 @@ func RegisterRoutes(r *gin.Engine) {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		c.Header("Cache-Control", "no-cache")
+		c.Header(headerCacheControl, cacheNoCache)
 		c.File(filepath.Join(dir, "wasm_exec.js"))
 	})
 	r.GET("/gix.wasm", func(c *gin.Context) {
@@ -81,7 +87,7 @@ func RegisterRoutes(r *gin.Engine) {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		c.Header("Cache-Control", "no-cache")
+		c.Header(headerCacheControl, cacheNoCache)
 		c.Header("Vary", "Accept-Encoding")
 		gzPath := filepath.Join(dir, "gix.wasm.gz")
 		if strings.Contains(c.GetHeader("Accept-Encoding"), "gzip") {
@@ -99,6 +105,6 @@ func RegisterRoutes(r *gin.Engine) {
 	r.GET("/app.css", serveEmbedded("app.css", "text/css; charset=utf-8", "public, max-age=300"))
 	r.GET("/app.js", serveEmbedded("app.js", "application/javascript; charset=utf-8", "public, max-age=300"))
 	r.GET("/manifest.webmanifest", serveEmbedded("manifest.webmanifest", "application/manifest+json; charset=utf-8", "public, max-age=3600"))
-	r.GET("/sw.js", serveEmbedded("sw.js", "application/javascript; charset=utf-8", "no-cache"))
+	r.GET("/sw.js", serveEmbedded("sw.js", "application/javascript; charset=utf-8", cacheNoCache))
 	r.GET("/icon.png", serveEmbedded("icon.png", "image/png", "public, max-age=86400"))
 }

@@ -528,16 +528,51 @@ func drawMapPin(gtx layout.Context, state *AppState, f markerFrame, id string, i
 	}
 }
 
+func stepMapTooltipAlpha(gtx layout.Context, state *AppState, activeID string, topIDs map[string]bool) {
+	now := time.Now()
+	if state.UI.MapState.TooltipLastTime.IsZero() {
+		state.UI.MapState.TooltipLastTime = now
+	}
+	dt := min(now.Sub(state.UI.MapState.TooltipLastTime).Seconds(), 0.05)
+	state.UI.MapState.TooltipLastTime = now
+
+	targetAlpha := float32(0.0)
+	if activeID != "" {
+		if activeID != state.UI.MapState.TooltipLastID {
+			state.UI.MapState.TooltipAlpha = 0.05
+		}
+		state.UI.MapState.TooltipLastID = activeID
+		state.UI.MapState.TooltipLastTop = topIDs[activeID]
+		targetAlpha = 1.0
+	}
+
+	diff := targetAlpha - state.UI.MapState.TooltipAlpha
+	if math.Abs(float64(diff)) < 0.015 {
+		state.UI.MapState.TooltipAlpha = targetAlpha
+		if targetAlpha == 0 {
+			state.UI.MapState.TooltipLastID = ""
+		}
+		return
+	}
+	speed := 11.0
+	if targetAlpha == 0 {
+		speed = 14.0
+	}
+	state.UI.MapState.TooltipAlpha += diff * float32(1.0-math.Exp(-dt*speed))
+	gtx.Execute(op.InvalidateCmd{})
+}
+
 // renderMarkers renders the markers on the map
 func renderMarkers(gtx layout.Context, state *AppState, ctx, cty float64, tileSize float64, zoom int) {
 	ids := visibleMarkerIDs(state)
 	topIDs := topMarkerIDs(state, ids)
-
 	hasTop := len(topIDs) > 0
-	phase := float64(time.Now().UnixNano()%3_600_000_000) / 3_600_000_000
-	breath := 0.5 + 0.5*math.Sin(phase*2*math.Pi)
-	if hasTop {
-		gtx.Execute(op.InvalidateCmd{})
+
+	breath := 0.75
+	if hasTop && runtime.GOOS != "js" {
+		phase := float64(time.Now().UnixNano()%3_600_000_000) / 3_600_000_000
+		breath = 0.5 + 0.5*math.Sin(phase*2*math.Pi)
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(66 * time.Millisecond)})
 	}
 
 	frame := markerFrame{
@@ -563,52 +598,18 @@ func renderMarkers(gtx layout.Context, state *AppState, ctx, cty float64, tileSi
 		}
 	}
 
-	// Interactive hover / tap callout card above the active pin (with smooth fade & soft blur glow).
-	activeID := ""
+	activeID := state.UI.MapState.PinnedCantorID
 	if state.UI.MapState.PointerInMap && !state.UI.MapState.Dragging {
-		activeID = hitTestMapPin(gtx, state, state.UI.MapState.PointerPos)
-		state.UI.MapState.HoveredPinID = activeID
-	}
-	if activeID == "" {
-		activeID = state.UI.MapState.PinnedCantorID
-	}
-
-	now := time.Now()
-	if state.UI.MapState.TooltipLastTime.IsZero() {
-		state.UI.MapState.TooltipLastTime = now
-	}
-	dt := now.Sub(state.UI.MapState.TooltipLastTime).Seconds()
-	if dt > 0.05 {
-		dt = 0.05
-	}
-	state.UI.MapState.TooltipLastTime = now
-
-	targetAlpha := float32(0.0)
-	if activeID != "" {
-		if activeID != state.UI.MapState.TooltipLastID {
-			state.UI.MapState.TooltipAlpha = 0.05
+		hovered := hitTestMapPin(gtx, state, state.UI.MapState.PointerPos)
+		state.UI.MapState.HoveredPinID = hovered
+		if hovered != "" {
+			activeID = hovered
 		}
-		state.UI.MapState.TooltipLastID = activeID
-		state.UI.MapState.TooltipLastTop = topIDs[activeID]
-		targetAlpha = 1.0
 	}
 
-	diff := targetAlpha - state.UI.MapState.TooltipAlpha
-	if math.Abs(float64(diff)) < 0.015 {
-		state.UI.MapState.TooltipAlpha = targetAlpha
-	} else {
-		speed := 11.0
-		if targetAlpha == 0 {
-			speed = 14.0
-		}
-		state.UI.MapState.TooltipAlpha += diff * float32(1.0-math.Exp(-dt*speed))
-		gtx.Execute(op.InvalidateCmd{})
-	}
-
+	stepMapTooltipAlpha(gtx, state, activeID, topIDs)
 	if state.UI.MapState.TooltipAlpha > 0.01 && state.UI.MapState.TooltipLastID != "" {
 		renderMapPinTooltip(gtx, state, frame, state.UI.MapState.TooltipLastID, state.UI.MapState.TooltipLastTop, state.UI.MapState.TooltipAlpha)
-	} else if targetAlpha == 0 {
-		state.UI.MapState.TooltipLastID = ""
 	}
 }
 
@@ -628,145 +629,69 @@ func mapTooltipTheme() *material.Theme {
 	return mapTooltipThemeVal
 }
 
-func renderMapPinTooltip(gtx layout.Context, state *AppState, f markerFrame, id string, isTop bool, alpha float32) {
-	state.CantorsMu.RLock()
-	cantor := state.Cantors[id]
-	state.CantorsMu.RUnlock()
-	if cantor == nil {
-		return
-	}
-
-	if alpha < 0 {
-		alpha = 0
-	}
-	if alpha > 1 {
-		alpha = 1
-	}
-
-	cx, cy := latLonToTile(cantor.Latitude, cantor.Longitude, f.zoom)
-	pinX := int(f.halfW + (cx-f.ctx)*f.tileSize)
-	pinY := int(f.halfH + (cy-f.cty)*f.tileSize)
-
-	// Read current rate for the selected currency (localized Buy / Sell, no untranslated "sp").
+func tooltipRateSummary(state *AppState, id string) string {
 	curr := state.UI.Currency
 	if curr == "" {
 		curr = "EUR"
 	}
-	buyLbl := GetTranslation(state.UI.Language, "sort_buy")
-	sellLbl := GetTranslation(state.UI.Language, "sort_sell")
-	var rateLine string
 	state.Vault.Mu.Lock()
+	var entry *CantorEntry
 	if currMap := state.Vault.Rates[curr]; currMap != nil {
-		if entry := currMap[id]; entry != nil && entry.Error == "" && entry.Rate.BuyRate != "" && entry.Rate.SellRate != "" {
-			b := parseRate(entry.Rate.BuyRate)
-			s := parseRate(entry.Rate.SellRate)
-			if b > 0 && s > 0 {
-				rateLine = fmt.Sprintf("%s  %s %.3f · %s %.3f", curr, buyLbl, b, sellLbl, s)
-			}
-		}
+		entry = currMap[id]
 	}
 	state.Vault.Mu.Unlock()
-	if rateLine == "" {
-		rateLine = curr + "  " + GetTranslation(state.UI.Language, "rate_pending")
-	}
 
-	// Distance + short address line.
-	metaLine := strings.TrimSpace(cantor.Address)
-	if d, ok := cantorDistanceKm(state, cantor); ok {
-		distTxt := fmt.Sprintf("%.1f km", d)
-		if state.UI.UserLocation.IsApproximate && state.UI.MapFocus.CityName != "" {
-			distTxt = fmt.Sprintf("%.1f km · %s", d, state.UI.MapFocus.CityName)
-		}
-		if metaLine != "" {
-			metaLine = distTxt + " · " + metaLine
-		} else {
-			metaLine = distTxt
+	if entry != nil && entry.Error == "" && entry.Rate.BuyRate != "" && entry.Rate.SellRate != "" {
+		b := parseRate(entry.Rate.BuyRate)
+		s := parseRate(entry.Rate.SellRate)
+		if b > 0 && s > 0 {
+			buyLbl := GetTranslation(state.UI.Language, "sort_buy")
+			sellLbl := GetTranslation(state.UI.Language, "sort_sell")
+			return fmt.Sprintf("%s  %s %.3f · %s %.3f", curr, buyLbl, b, sellLbl, s)
 		}
 	}
+	return curr + "  " + GetTranslation(state.UI.Language, "rate_pending")
+}
 
-	title := cantor.DisplayName
-	if isTop {
-		title = "★ " + title
+func tooltipMetaSummary(state *AppState, cantor *CantorInfo) string {
+	meta := strings.TrimSpace(cantor.Address)
+	d, ok := cantorDistanceKm(state, cantor)
+	if !ok {
+		return meta
 	}
-
-	th := mapTooltipTheme()
-	maxCardW := gtx.Dp(unit.Dp(240))
-	if avail := gtx.Constraints.Max.X - gtx.Dp(unit.Dp(16)); avail < maxCardW {
-		maxCardW = avail
+	distTxt := fmt.Sprintf("%.1f km", d)
+	if state.UI.UserLocation.IsApproximate && state.UI.MapFocus.CityName != "" {
+		distTxt = fmt.Sprintf("%.1f km · %s", d, state.UI.MapFocus.CityName)
 	}
-	if maxCardW < gtx.Dp(unit.Dp(140)) {
-		return
+	if meta == "" {
+		return distTxt
 	}
+	return distTxt + " · " + meta
+}
 
-	// Record card layout to measure exact dimensions before positioning above the pin.
-	cardGtx := gtx
-	cardGtx.Constraints.Min = image.Point{}
-	cardGtx.Constraints.Max = image.Point{X: maxCardW, Y: gtx.Dp(unit.Dp(120))}
+func tooltipColors(lightMode bool, alpha float32) (titleCol, rateCol, metaCol color.NRGBA) {
+	a := uint8(255 * alpha)
+	if lightMode {
+		return color.NRGBA{R: 165, G: 100, B: 0, A: a},
+			color.NRGBA{R: 17, G: 24, B: 39, A: a},
+			color.NRGBA{R: 92, G: 100, B: 115, A: a}
+	}
+	return color.NRGBA{R: 255, G: 204, B: 51, A: a},
+		color.NRGBA{R: 245, G: 247, B: 252, A: a},
+		color.NRGBA{R: 155, G: 162, B: 178, A: a}
+}
 
-	m := op.Record(cardGtx.Ops)
-	dims := layout.Inset{Top: unit.Dp(9), Bottom: unit.Dp(9), Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(cardGtx, func(gtx layout.Context) layout.Dimensions {
-		titleCol := color.NRGBA{R: 255, G: 204, B: 51, A: uint8(255 * alpha)}
-		rateCol := color.NRGBA{R: 245, G: 247, B: 252, A: uint8(255 * alpha)}
-		metaCol := color.NRGBA{R: 155, G: 162, B: 178, A: uint8(255 * alpha)}
-		if state.UI.LightMode {
-			titleCol = color.NRGBA{R: 165, G: 100, B: 0, A: uint8(255 * alpha)}
-			rateCol = color.NRGBA{R: 17, G: 24, B: 39, A: uint8(255 * alpha)}
-			metaCol = color.NRGBA{R: 92, G: 100, B: 115, A: uint8(255 * alpha)}
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := newBody2(th, title)
-				lbl.Color = titleCol
-				lbl.Font.Weight = font.Bold
-				lbl.TextSize = unit.Sp(12)
-				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(3)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := newCaption(th, rateLine)
-				lbl.Color = rateCol
-				lbl.Font.Weight = font.Bold
-				lbl.TextSize = unit.Sp(11)
-				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if metaLine == "" {
-					return layout.Dimensions{}
-				}
-				lbl := newCaption(th, metaLine)
-				lbl.Color = metaCol
-				lbl.TextSize = unit.Sp(10)
-				lbl.MaxLines = 1
-				return layout.Inset{Top: unit.Dp(2)}.Layout(gtx, lbl.Layout)
-			}),
-		)
-	})
-	call := m.Stop()
-
-	// Subtle upward float-in as alpha eases 0 → 1.
-	slideY := int(float32(gtx.Dp(unit.Dp(7))) * (1.0 - alpha))
+func clampTooltipOrigin(gtx layout.Context, pinX, pinY, slideY int, cardSz image.Point) image.Point {
 	margin := gtx.Dp(unit.Dp(8))
-	cardX := pinX - dims.Size.X/2
-	cardY := pinY - dims.Size.Y - gtx.Dp(unit.Dp(30)) + slideY
-	if cardX < margin {
-		cardX = margin
-	}
-	if cardX+dims.Size.X > gtx.Constraints.Max.X-margin {
-		cardX = gtx.Constraints.Max.X - margin - dims.Size.X
-	}
+	cardX := min(max(pinX-cardSz.X/2, margin), gtx.Constraints.Max.X-margin-cardSz.X)
+	cardY := pinY - cardSz.Y - gtx.Dp(unit.Dp(30)) + slideY
 	if cardY < margin {
 		cardY = pinY + gtx.Dp(unit.Dp(10)) + slideY
 	}
+	return image.Pt(cardX, cardY)
+}
 
-	stack := op.Offset(image.Point{X: cardX, Y: cardY}).Push(gtx.Ops)
-	defer stack.Pop()
-
-	rr := gtx.Dp(unit.Dp(11))
-	rect := image.Rectangle{Max: dims.Size}
-
-	// Layered soft blurred backdrop glow (frosted halo) fading in smoothly.
+func drawTooltipBackdrop(gtx layout.Context, sz image.Point, rr int, lightMode bool, alpha float32) {
 	for _, layer := range []struct {
 		pad int
 		a   float32
@@ -775,15 +700,81 @@ func renderMapPinTooltip(gtx layout.Context, state *AppState, f markerFrame, id 
 		{gtx.Dp(unit.Dp(5)), 48},
 		{gtx.Dp(unit.Dp(2)), 85},
 	} {
-		glowRect := image.Rect(-layer.pad, -layer.pad, dims.Size.X+layer.pad, dims.Size.Y+layer.pad)
+		glowRect := image.Rect(-layer.pad, -layer.pad, sz.X+layer.pad, sz.Y+layer.pad)
 		glowCol := color.NRGBA{R: 8, G: 10, B: 14, A: uint8(layer.a * alpha)}
-		if state.UI.LightMode {
+		if lightMode {
 			glowCol = color.NRGBA{R: 17, G: 24, B: 39, A: uint8((layer.a * 0.55) * alpha)}
 		}
 		paint.FillShape(gtx.Ops, glowCol, clip.UniformRRect(glowRect, rr+layer.pad/2).Op(gtx.Ops))
 	}
+}
 
-	// Frosted glass card surface + soft fade veil that clears as it sharpens in.
+func renderMapPinTooltip(gtx layout.Context, state *AppState, f markerFrame, id string, isTop bool, alpha float32) {
+	state.CantorsMu.RLock()
+	cantor := state.Cantors[id]
+	state.CantorsMu.RUnlock()
+	if cantor == nil {
+		return
+	}
+
+	alpha = min(max(alpha, 0), 1)
+	maxCardW := min(gtx.Dp(unit.Dp(240)), gtx.Constraints.Max.X-gtx.Dp(unit.Dp(16)))
+	if maxCardW < gtx.Dp(unit.Dp(140)) {
+		return
+	}
+
+	title := cantor.DisplayName
+	if isTop {
+		title = "★ " + title
+	}
+	rateLine := tooltipRateSummary(state, id)
+	metaLine := tooltipMetaSummary(state, cantor)
+	titleCol, rateCol, metaCol := tooltipColors(state.UI.LightMode, alpha)
+	th := mapTooltipTheme()
+
+	cardGtx := gtx
+	cardGtx.Constraints.Min = image.Point{}
+	cardGtx.Constraints.Max = image.Point{X: maxCardW, Y: gtx.Dp(unit.Dp(120))}
+
+	m := op.Record(cardGtx.Ops)
+	dims := layout.Inset{Top: unit.Dp(9), Bottom: unit.Dp(9), Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(cardGtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := newBody2(th, title)
+				lbl.Color, lbl.Font.Weight, lbl.TextSize, lbl.MaxLines = titleCol, font.Bold, unit.Sp(12), 1
+				return lbl.Layout(gtx)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(3)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := newCaption(th, rateLine)
+				lbl.Color, lbl.Font.Weight, lbl.TextSize, lbl.MaxLines = rateCol, font.Bold, unit.Sp(11), 1
+				return lbl.Layout(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if metaLine == "" {
+					return layout.Dimensions{}
+				}
+				lbl := newCaption(th, metaLine)
+				lbl.Color, lbl.TextSize, lbl.MaxLines = metaCol, unit.Sp(10), 1
+				return layout.Inset{Top: unit.Dp(2)}.Layout(gtx, lbl.Layout)
+			}),
+		)
+	})
+	call := m.Stop()
+
+	cx, cy := latLonToTile(cantor.Latitude, cantor.Longitude, f.zoom)
+	pinX := int(f.halfW + (cx-f.ctx)*f.tileSize)
+	pinY := int(f.halfH + (cy-f.cty)*f.tileSize)
+	slideY := int(float32(gtx.Dp(unit.Dp(7))) * (1.0 - alpha))
+	origin := clampTooltipOrigin(gtx, pinX, pinY, slideY, dims.Size)
+
+	stack := op.Offset(origin).Push(gtx.Ops)
+	defer stack.Pop()
+
+	rr := gtx.Dp(unit.Dp(11))
+	rect := image.Rectangle{Max: dims.Size}
+	drawTooltipBackdrop(gtx, dims.Size, rr, state.UI.LightMode, alpha)
+
 	bg := modalSurfaceColor(state.UI.LightMode)
 	bg.A = uint8(232 * alpha)
 	borderCol := color.NRGBA{R: 255, G: 190, B: 20, A: uint8(165 * alpha)}
@@ -797,7 +788,6 @@ func renderMapPinTooltip(gtx layout.Context, state *AppState, f markerFrame, id 
 	}.Op())
 	call.Add(gtx.Ops)
 
-	// Extra soft blur mist overlay during the first half of reveal (clears as alpha → 1).
 	if alpha < 0.92 {
 		mist := bg
 		mist.A = uint8(140 * (1.0 - alpha) * alpha)
@@ -805,62 +795,59 @@ func renderMapPinTooltip(gtx layout.Context, state *AppState, f markerFrame, id 
 	}
 }
 
+func drawRevealingTile(gtx layout.Context, entry cachedTile, elapsed time.Duration, bgColor color.NRGBA, drawSize float32) {
+	progress := float64(elapsed) / float64(tileRevealDuration)
+	eased := 1.0 - (1.0-progress)*(1.0-progress)
+	box := clip.Rect{Max: image.Point{X: int(drawSize), Y: int(drawSize)}}.Op()
+	if progress < 0.45 && entry.blurred.Size().X > 0 {
+		paintTileScaled(gtx, entry.blurred, drawSize)
+		veil := bgColor
+		veil.A = uint8(200 * (1.0 - eased))
+		paint.FillShape(gtx.Ops, veil, box)
+	} else {
+		paintTileScaled(gtx, entry.sharp, drawSize)
+		if rem := 1.0 - eased; rem > 0.01 {
+			veil := bgColor
+			veil.A = uint8(130 * rem)
+			paint.FillShape(gtx.Ops, veil, box)
+		}
+	}
+	if runtime.GOOS == "js" {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(33 * time.Millisecond)})
+	} else {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}
+
+func lookupCachedTile(key, theme string, x, y, z int) (entry cachedTile, ok bool, parent cachedTile, parentOK bool) {
+	tileCacheMu.RLock()
+	defer tileCacheMu.RUnlock()
+	entry, ok = tileCache[key]
+	if !ok && z > 0 {
+		pkey := fmt.Sprintf("v8/%s/%d/%d/%d", theme, z-1, x/2, y/2)
+		parent, parentOK = tileCache[pkey]
+	}
+	return entry, ok, parent, parentOK
+}
+
 // renderTile renders a single tile on the map with a smooth blur-to-sharp progressive reveal.
 func renderTile(gtx layout.Context, x, y, z int, px, py float32, tileSize int, state *AppState) {
 	theme := "dark"
-	if state.UI.LightMode {
-		theme = "light"
-	}
-	// "v8" — linear filter + parent underlay + blur-to-sharp reveal.
-	key := fmt.Sprintf("v8/%s/%d/%d/%d", theme, z, x, y)
-
-	tileCacheMu.RLock()
-	entry, ok := tileCache[key]
-	var parentEntry cachedTile
-	var parentOK bool
-	if !ok && z > 0 {
-		pkey := fmt.Sprintf("v8/%s/%d/%d/%d", theme, z-1, x/2, y/2)
-		parentEntry, parentOK = tileCache[pkey]
-	}
-	tileCacheMu.RUnlock()
-
 	bgColor := color.NRGBA{R: 22, G: 24, B: 30, A: 255}
 	if state.UI.LightMode {
+		theme = "light"
 		bgColor = color.NRGBA{R: 236, G: 239, B: 245, A: 255}
 	}
+	key := fmt.Sprintf("v8/%s/%d/%d/%d", theme, z, x, y)
+	entry, ok, parentEntry, parentOK := lookupCachedTile(key, theme, x, y, z)
 
-	// Overlap 2px + subpixel affine — kills hairline seams while panning.
 	drawSize := float32(tileSize + 2)
 	defer op.Affine(f32.Affine2D{}.Offset(f32.Pt(px, py))).Push(gtx.Ops).Pop()
 	defer clip.Rect{Max: image.Point{X: int(drawSize), Y: int(drawSize)}}.Push(gtx.Ops).Pop()
 
 	if ok {
-		elapsed := time.Since(entry.loadedAt)
-		if elapsed < tileRevealDuration {
-			progress := float64(elapsed) / float64(tileRevealDuration)
-			// Ease-out quadratic curve for smooth deceleration.
-			eased := 1.0 - (1.0-progress)*(1.0-progress)
-			if progress < 0.45 && entry.blurred.Size().X > 0 {
-				// Phase 1: blurred low-res tile fading in from background.
-				paintTileScaled(gtx, entry.blurred, drawSize)
-				veil := bgColor
-				veil.A = uint8(float64(200) * (1.0 - eased))
-				paint.FillShape(gtx.Ops, veil, clip.Rect{Max: image.Point{X: int(drawSize), Y: int(drawSize)}}.Op())
-			} else {
-				// Phase 2: sharp tile settling in with soft mist clearing out.
-				paintTileScaled(gtx, entry.sharp, drawSize)
-				rem := 1.0 - eased
-				if rem > 0.01 {
-					veil := bgColor
-					veil.A = uint8(float64(130) * rem)
-					paint.FillShape(gtx.Ops, veil, clip.Rect{Max: image.Point{X: int(drawSize), Y: int(drawSize)}}.Op())
-				}
-			}
-			if runtime.GOOS == "js" {
-				gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(33 * time.Millisecond)})
-			} else {
-				gtx.Execute(op.InvalidateCmd{})
-			}
+		if elapsed := time.Since(entry.loadedAt); elapsed < tileRevealDuration {
+			drawRevealingTile(gtx, entry, elapsed, bgColor, drawSize)
 			return
 		}
 		paintTileScaled(gtx, entry.sharp, drawSize)
@@ -868,9 +855,7 @@ func renderTile(gtx layout.Context, x, y, z int, px, py float32, tileSize int, s
 	}
 
 	enqueueTileFetch(key, state)
-
 	if parentOK {
-		// Parent covers 2×2 children; shift so the matching quadrant sits in this clip.
 		ox := -float32(x%2) * drawSize
 		oy := -float32(y%2) * drawSize
 		stack := op.Affine(f32.Affine2D{}.Offset(f32.Pt(ox, oy))).Push(gtx.Ops)
@@ -879,13 +864,12 @@ func renderTile(gtx layout.Context, x, y, z int, px, py float32, tileSize int, s
 		return
 	}
 
-	// Soft animated shimmer placeholder while the tile is downloading (throttled so CPU stays low).
 	drawTileLoadingShimmer(gtx, int(drawSize), x, y, state.UI.LightMode)
+	delay := 66 * time.Millisecond
 	if runtime.GOOS == "js" {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(120 * time.Millisecond)})
-	} else {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(66 * time.Millisecond)})
+		delay = 120 * time.Millisecond
 	}
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(delay)})
 }
 
 func drawTileLoadingShimmer(gtx layout.Context, size, x, y int, light bool) {
@@ -1070,6 +1054,29 @@ func downloadTileImage(client *http.Client, tileURL string) (image.Image, bool) 
 	return img, true
 }
 
+func sampleBlockAverage(src image.Image, sx0, sy0, blockW, blockH int) (color.NRGBA, bool) {
+	var rSum, gSum, bSum, aSum, count uint64
+	for py := 0; py < blockH; py += 2 {
+		for px := 0; px < blockW; px += 2 {
+			r, g, bl, a := src.At(sx0+px, sy0+py).RGBA()
+			rSum += uint64(r >> 8)
+			gSum += uint64(g >> 8)
+			bSum += uint64(bl >> 8)
+			aSum += uint64(a >> 8)
+			count++
+		}
+	}
+	if count == 0 {
+		return color.NRGBA{}, false
+	}
+	return color.NRGBA{
+		R: uint8(rSum / count),
+		G: uint8(gSum / count),
+		B: uint8(bSum / count),
+		A: uint8(aSum / count),
+	}, true
+}
+
 // downsampleTileBlur builds a tiny area-averaged thumbnail that Gio linearly upscales into a smooth blur.
 func downsampleTileBlur(src image.Image, dstSize int) *image.NRGBA {
 	b := src.Bounds()
@@ -1078,38 +1085,15 @@ func downsampleTileBlur(src image.Image, dstSize int) *image.NRGBA {
 		return nil
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, dstSize, dstSize))
-	blockW := w / dstSize
-	blockH := h / dstSize
-	if blockW < 1 {
-		blockW = 1
-	}
-	if blockH < 1 {
-		blockH = 1
-	}
+	blockW := max(w/dstSize, 1)
+	blockH := max(h/dstSize, 1)
 	for dy := 0; dy < dstSize; dy++ {
 		sy0 := b.Min.Y + dy*h/dstSize
 		for dx := 0; dx < dstSize; dx++ {
 			sx0 := b.Min.X + dx*w/dstSize
-			var rSum, gSum, bSum, aSum, count uint64
-			for py := 0; py < blockH; py += 2 {
-				for px := 0; px < blockW; px += 2 {
-					r, g, bl, a := src.At(sx0+px, sy0+py).RGBA()
-					rSum += uint64(r >> 8)
-					gSum += uint64(g >> 8)
-					bSum += uint64(bl >> 8)
-					aSum += uint64(a >> 8)
-					count++
-				}
+			if col, ok := sampleBlockAverage(src, sx0, sy0, blockW, blockH); ok {
+				dst.SetNRGBA(dx, dy, col)
 			}
-			if count == 0 {
-				continue
-			}
-			dst.SetNRGBA(dx, dy, color.NRGBA{
-				R: uint8(rSum / count),
-				G: uint8(gSum / count),
-				B: uint8(bSum / count),
-				A: uint8(aSum / count),
-			})
 		}
 	}
 	return dst

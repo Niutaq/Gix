@@ -68,53 +68,46 @@ func SaveCache(state *AppState) {
 	}
 }
 
-// LoadCache loads the application state from local storage.
-func LoadCache(state *AppState) {
-	content, err := readCacheBytes()
-	if err != nil {
-		log.Println("No cache found or failed to open:", err)
-		return
-	}
-
+func decodeCachedData(content []byte) (CachedData, error) {
 	var data CachedData
-	if err := json.Unmarshal(content, &data); err != nil {
-		// Migration: try to load old format
-		type oldCachedData struct {
+	if err := json.Unmarshal(content, &data); err == nil {
+		return data, nil
+	} else {
+		// Migration: try legacy flat-rates cache format.
+		var oldData struct {
 			Cantors map[string]*CantorInfo  `json:"cantors"`
 			Rates   map[string]*CantorEntry `json:"rates"`
 			SavedAt time.Time               `json:"savedAt"`
 		}
-		var oldData oldCachedData
-		if err2 := json.Unmarshal(content, &oldData); err2 == nil {
-			log.Println("Migrating old cache format...")
-			data.Cantors = oldData.Cantors
-			data.SavedAt = oldData.SavedAt
-			data.Rates = make(map[string]map[string]*CantorEntry)
-			// Put old rates under EUR as a guess, or just leave empty and wait for first save
-			data.Rates["EUR"] = oldData.Rates
-		} else {
-			log.Printf("Failed to decode cache (new and old format): %v", err)
-			return
+		if err2 := json.Unmarshal(content, &oldData); err2 != nil {
+			return CachedData{}, err
 		}
+		log.Println("Migrating old cache format...")
+		return CachedData{
+			Cantors: oldData.Cantors,
+			SavedAt: oldData.SavedAt,
+			Rates:   map[string]map[string]*CantorEntry{"EUR": oldData.Rates},
+		}, nil
 	}
+}
 
+func sanitizeCachedEntries(data *CachedData) {
 	if data.Rates == nil {
 		data.Rates = make(map[string]map[string]*CantorEntry)
 	}
-
-	// Filter out 'alex' (legacy/performance issue)
 	delete(data.Cantors, "alex")
-	for curr := range data.Rates {
-		if data.Rates[curr] == nil {
+	for curr, currMap := range data.Rates {
+		if currMap == nil {
 			data.Rates[curr] = make(map[string]*CantorEntry)
 		}
 		delete(data.Rates[curr], "alex")
 	}
+}
 
+func restoreCachedState(state *AppState, data CachedData) {
 	state.CantorsMu.Lock()
 	state.Cantors = make(map[string]*CantorInfo)
 	for k, v := range data.Cantors {
-		// Only migrate entries with numeric keys (IDs)
 		if len(k) > 0 && k[0] >= '0' && k[0] <= '9' {
 			state.Cantors[k] = v
 		}
@@ -123,14 +116,9 @@ func LoadCache(state *AppState) {
 
 	state.Vault.Mu.Lock()
 	state.Vault.Rates = data.Rates
-	// Reset animations so they "fly in" on startup
 	for _, currMap := range state.Vault.Rates {
 		for _, entry := range currMap {
-			entry.AppearanceSpring.Current = 0
-			entry.AppearanceSpring.Target = 1
-			entry.AppearanceSpring.Velocity = 0
-			entry.AppearanceSpring.Tension = 150
-			entry.AppearanceSpring.Friction = 22
+			entry.AppearanceSpring = Spring{Current: 0, Target: 1, Tension: 150, Friction: 22}
 		}
 	}
 	state.Vault.Mu.Unlock()
@@ -146,7 +134,22 @@ func LoadCache(state *AppState) {
 		}
 		log.Printf("Loaded saved home location: %s (%.4f, %.4f)", data.HomeCity, data.HomeLat, data.HomeLon)
 	}
+}
 
+// LoadCache loads the application state from local storage.
+func LoadCache(state *AppState) {
+	content, err := readCacheBytes()
+	if err != nil {
+		log.Println("No cache found or failed to open:", err)
+		return
+	}
+	data, err := decodeCachedData(content)
+	if err != nil {
+		log.Printf("Failed to decode cache (new and old format): %v", err)
+		return
+	}
+	sanitizeCachedEntries(&data)
+	restoreCachedState(state, data)
 	log.Printf("Cache loaded successfully (SavedAt: %s). Cantors: %d, Currencies in cache: %d",
 		data.SavedAt.Format(time.RFC3339), len(data.Cantors), len(data.Rates))
 }

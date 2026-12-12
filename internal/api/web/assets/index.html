@@ -13,13 +13,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
   <div class="app-shell">
     <!-- 1. Left Currency Rail (Desktop vertical / Mobile horizontal) -->
-    <aside class="currency-rail">
+    <aside class="currency-rail" aria-label="Currency selector">
       <div class="rail-head">Currencies</div>
       <div id="currencyBar" class="currency-list" role="tablist" aria-label="Currencies"></div>
       <button id="langBtn" class="lang-trigger" title="Language">
@@ -53,6 +53,7 @@
 
       <form id="searchForm" class="search-bar">
         <div class="search-input-wrap">
+          <label class="sr-only" for="searchInput">Search city or cantor</label>
           <input id="searchInput" type="search" placeholder="Search city or cantor…" autocomplete="off" />
         </div>
         <button type="submit" id="locateBtn" class="gold-btn">Locate</button>
@@ -73,7 +74,7 @@
     </main>
 
     <!-- 4. Right Rail: Analysis Trend & Market Snapshot OR Control Panel -->
-    <aside class="right-rail" id="rightRail">
+    <aside class="right-rail" id="rightRail" aria-label="Analysis and Control Panel">
       <!-- Analysis View -->
       <div id="analysisView" class="rail-view">
         <div class="rail-title-block">
@@ -99,7 +100,7 @@
             <span id="chartMin">—</span>
             <strong id="chartMax">—</strong>
           </div>
-          <svg id="trendSvg" class="trend-svg" viewBox="0 0 320 150" preserveAspectRatio="none"></svg>
+          <svg id="trendSvg" class="trend-svg" viewBox="0 0 320 150" preserveAspectRatio="none" role="img" aria-label="Exchange rate trend chart"></svg>
           <div class="chart-dates">
             <span id="chartStart">—</span>
             <span id="chartEnd">Now</span>
@@ -143,6 +144,7 @@
         <div id="cpTabGeo" class="cp-panel hidden">
           <div class="cp-section-lbl">GEO LOCATION SETTINGS</div>
           <form id="homeCityForm" class="home-city-row">
+            <label class="sr-only" for="homeCityInput">Home city</label>
             <input id="homeCityInput" type="text" placeholder="Home city (e.g. Stalowa Wola)" />
             <button type="submit" class="gold-btn sm">Save</button>
           </form>
@@ -158,7 +160,7 @@
     </aside>
   </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
   <script src="/app.js"></script>
 </body>
 </html>

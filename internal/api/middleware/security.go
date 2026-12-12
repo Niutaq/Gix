@@ -42,6 +42,19 @@ func RequireAPIKey() gin.HandlerFunc {
 	}
 }
 
+type rateBucket struct {
+	n    int
+	from time.Time
+}
+
+func pruneExpiredBuckets(buckets map[string]*rateBucket, now time.Time, window time.Duration) {
+	for k, v := range buckets {
+		if now.Sub(v.from) >= window {
+			delete(buckets, k)
+		}
+	}
+}
+
 // RateLimit limits requests per client IP (sliding fixed window with periodic eviction).
 func RateLimit(maxPerWindow int, window time.Duration) gin.HandlerFunc {
 	if maxPerWindow <= 0 {
@@ -50,12 +63,8 @@ func RateLimit(maxPerWindow int, window time.Duration) gin.HandlerFunc {
 	if window <= 0 {
 		window = time.Minute
 	}
-	type bucket struct {
-		n    int
-		from time.Time
-	}
 	var mu sync.Mutex
-	buckets := make(map[string]*bucket)
+	buckets := make(map[string]*rateBucket)
 	lastPrune := time.Now()
 
 	return func(c *gin.Context) {
@@ -63,22 +72,18 @@ func RateLimit(maxPerWindow int, window time.Duration) gin.HandlerFunc {
 		now := time.Now()
 		mu.Lock()
 		if now.Sub(lastPrune) >= window || len(buckets) > 1024 {
-			for k, v := range buckets {
-				if now.Sub(v.from) >= window {
-					delete(buckets, k)
-				}
-			}
+			pruneExpiredBuckets(buckets, now, window)
 			lastPrune = now
 		}
 		b, ok := buckets[ip]
 		if !ok || now.Sub(b.from) >= window {
-			b = &bucket{n: 0, from: now}
+			b = &rateBucket{from: now}
 			buckets[ip] = b
 		}
 		b.n++
-		n := b.n
+		exceeded := b.n > maxPerWindow
 		mu.Unlock()
-		if n > maxPerWindow {
+		if exceeded {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "rate limit exceeded"})
 			return
 		}

@@ -52,7 +52,7 @@ func StartDRPCStream(window *app.Window, state *AppState, drpcURL string) {
 }
 
 // FetchAllRatesRPC performs a single dRPC call to fetch all rates for the given currency.
-func FetchAllRatesRPC(window *app.Window, state *AppState, drpcURL string, currency string) {
+func FetchAllRatesRPC(window *app.Window, state *AppState, drpcURL, currency string) {
 	defer func() {
 		state.IsLoading.Store(false)
 		window.Invalidate()

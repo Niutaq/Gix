@@ -62,7 +62,7 @@ func StartDRPCStream(window *app.Window, state *AppState, _ string) {
 }
 
 // FetchAllRatesRPC fetches rates for all loaded cantors over HTTP in WebAssembly.
-func FetchAllRatesRPC(window *app.Window, state *AppState, _ string, currency string) {
+func FetchAllRatesRPC(window *app.Window, state *AppState, _, currency string) {
 	defer func() {
 		state.IsLoading.Store(false)
 		window.Invalidate()

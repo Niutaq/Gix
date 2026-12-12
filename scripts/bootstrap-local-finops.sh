@@ -16,6 +16,7 @@ need() {
       k3d)     echo "  Install (Linux/macOS): curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash" >&2 ;;
       helm)    echo "  Install (Linux/macOS): curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash" >&2 ;;
       kubectl) echo "  Install: https://kubernetes.io/docs/tasks/tools/" >&2 ;;
+      *)       echo "  Install '${bin}' via your system package manager and retry." >&2 ;;
     esac
     echo "  Note: 'task up' already runs Gix Cost Management (app unit costs + FOCUS) without k3d." >&2
     exit 1
