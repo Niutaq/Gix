@@ -6,10 +6,10 @@ env:
 
 tasks:
   default:
-    desc: "Default task (lint and proto)"
+    desc: "Default task (lint and test)"
     cmds:
       - task: lint
-      - task: proto
+      - task: test
 
   proto:
     desc: "Generates Go code from Protobuf files"
@@ -17,9 +17,15 @@ tasks:
       - protoc --go_out=. --go-drpc_out=. api/proto/v1/rates.proto
 
   lint:
-    desc: "Run golangci-lint"
+    desc: "Run golangci-lint (falls back to go vet if golangci-lint is not installed)"
     cmds:
-      - golangci-lint run ./...
+      - |
+        if command -v golangci-lint >/dev/null 2>&1; then
+          golangci-lint run ./...
+        else
+          echo "golangci-lint not found locally, running go vet ./... (install: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest)"
+          go vet ./...
+        fi
 
   test:
     desc: "Run unit tests"
@@ -59,7 +65,13 @@ tasks:
       - mkdir -p bin/web
       - GOOS=js GOARCH=wasm go build -buildvcs=false -ldflags="-s -w" -o bin/web/gix.wasm ./cmd/gix
       - gzip -kf bin/web/gix.wasm
-      - cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" bin/web/wasm_exec.js
+      - |
+        GOROOT_DIR="$(go env GOROOT)"
+        if [ -f "${GOROOT_DIR}/lib/wasm/wasm_exec.js" ]; then
+          cp "${GOROOT_DIR}/lib/wasm/wasm_exec.js" bin/web/wasm_exec.js
+        else
+          cp "${GOROOT_DIR}/misc/wasm/wasm_exec.js" bin/web/wasm_exec.js
+        fi
 
   start:gui:local:
     desc: "Start GUI pointing to local API"
@@ -87,7 +99,7 @@ tasks:
   llm:up:
     desc: "Start offline Ollama (no cloud API key)"
     cmds:
-      - docker compose up -d ollama
+      - bash scripts/compose.sh up -d ollama
 
   llm:pull:
     desc: "Pull the configured Ollama model (default llama3.2)"
@@ -142,20 +154,20 @@ tasks:
       - curl -sf "http://127.0.0.1:8080/api/v1/finops/flow" | (command -v jq >/dev/null && jq . || cat)
 
   obs:up:
-    desc: "Start Loki + Promtail (FOSS log stack); Grafana Explore → Loki"
+    desc: "Start Loki + Promtail (FOSS log stack); Grafana Explore -> Loki"
     cmds:
       - mkdir -p logs
       - touch logs/backend.log logs/frontend.log logs/finops.log
-      - docker compose -f docker-compose-obs.yml up -d
+      - bash scripts/compose.sh -f docker-compose-obs.yml up -d
       - |
         echo "Loki:     http://127.0.0.1:3100"
         echo "Grafana:  http://127.0.0.1:3000 after task finops:up (or task obs:ui)"
-        echo "Explore → Loki → {job=~\"gix-.*\"} or {container=~\"gix-.*\"}"
+        echo "Explore -> Loki -> {job=~\"gix-.*\"} or {container=~\"gix-.*\"}"
 
   obs:down:
     desc: "Stop Loki + Promtail"
     cmds:
-      - docker compose -f docker-compose-obs.yml down
+      - bash scripts/compose.sh -f docker-compose-obs.yml down
 
   obs:ui:
     desc: "Port-forward FinOps Grafana only (prefer task finops:up which does this in background)"
@@ -173,9 +185,15 @@ tasks:
       - bash scripts/apply-grafana-finops.sh
 
   docker:build:
-    desc: "Build docker image"
+    desc: "Build container image (Docker or Podman)"
     cmds:
-      - docker buildx build --platform linux/amd64 -t niutaq/gix-backend:latest .
+      - |
+        ver="$(docker --version 2>&1 || true)"
+        if [[ "${ver,,}" == *podman* ]]; then
+          podman build --platform linux/amd64 -t niutaq/gix-backend:latest .
+        else
+          docker buildx build --platform linux/amd64 -t niutaq/gix-backend:latest .
+        fi
 
   k8s:deploy:
     desc: "Deploy backend to Kubernetes"
@@ -186,7 +204,7 @@ tasks:
   clean:
     desc: "Clean temporary and build files"
     cmds:
-      - rm -rf Gix.app gix-bin trace.out
+      - rm -rf Gix.app gix-bin trace.out bin/Gix bin/Gix-API bin/web
 
   build:macos:
     desc: "Builds a valid .app package for macOS"
@@ -223,23 +241,24 @@ tasks:
       - codesign --force --deep --sign - Gix.app
 
   helm:lint:
-    desc: "Lint Helm chart (using Docker if helm is missing)"
+    desc: "Lint Helm chart (using Docker/Podman if helm is missing)"
     cmds:
       - |
-        if command -v helm &> /dev/null; then
+        if command -v helm >/dev/null 2>&1; then
           helm lint charts/gix
         else
-          echo "Helm not found locally, using Docker..."
-          docker run --rm -v $(pwd):/apps -w /apps alpine/helm lint charts/gix
+          echo "Helm not found locally, using container..."
+          docker run --rm -v "$(pwd):/apps:ro" -w /apps docker.io/alpine/helm:latest lint charts/gix
         fi
 
   trivy:scan:
-    desc: "Scan project for vulnerabilities using Trivy (using Docker if trivy is missing)"
+    desc: "Scan project for vulnerabilities using Trivy (using Docker/Podman if trivy is missing)"
     cmds:
       - |
-        if command -v trivy &> /dev/null; then
+        if command -v trivy >/dev/null 2>&1; then
           trivy fs --severity CRITICAL,HIGH .
         else
-          echo "Trivy not found locally, using Docker..."
-          docker run --rm -v $(pwd):/root/.cache/ -v $(pwd):/project aquasec/trivy fs --severity CRITICAL,HIGH /project
+          echo "Trivy not found locally, using container..."
+          mkdir -p "${TMPDIR:-/tmp}/gix-trivy-cache"
+          docker run --rm -v "${TMPDIR:-/tmp}/gix-trivy-cache:/root/.cache" -v "$(pwd):/project:ro" docker.io/aquasec/trivy:latest fs --severity CRITICAL,HIGH /project
         fi

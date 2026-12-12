@@ -171,20 +171,7 @@ cmd_status() {
 }
 
 compose_cmd() {
-  local ver
-  ver="$(docker --version 2>&1 || true)"
-  if [[ "${ver,,}" == *podman* ]]; then
-    if command -v podman-compose >/dev/null 2>&1; then
-      podman-compose "$@"
-      return
-    fi
-    local sock="/run/user/$(id -u)/podman/podman.sock"
-    if [[ -z "${DOCKER_HOST:-}" && -S "${sock}" ]]; then
-      DOCKER_HOST="unix://${sock}" docker compose "$@"
-      return
-    fi
-  fi
-  docker compose "$@"
+  bash "${ROOT}/scripts/compose.sh" "$@"
 }
 
 cmd_up() {
