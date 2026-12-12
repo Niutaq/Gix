@@ -13,6 +13,9 @@ Gix is a distributed currency exchange rate monitor for the Polish cantor market
 - [FinOps (CNCF / FOSS)](#finops-cncf--foss)
 - [Offline LLM & Gemini Decision 1](#offline-llm--gemini-decision-1)
 - [Useful commands](#useful-commands)
+
+
+
 - [Known Limitations](#known-limitations)
 - [Roadmap](#roadmap)
 - [Security & Contributing](#security--contributing)
@@ -207,6 +210,7 @@ task llm:pull    # ollama pull $OLLAMA_MODEL
 | `task finops:bootstrap` | k3d OpenCost stack only |
 | `task finops:sync` / `task finops:flow` | FOCUS sync + showback JSON |
 | `task test` / `task lint` / `task vuln` | Quality |
+
 | `task trivy:scan` | Vulnerability scan |
 | `task deploy:do` | *(legacy)* DigitalOcean |
 
@@ -237,6 +241,5 @@ MIT License
 
 Native Gio client — city search, language picker, live EUR quotes, map pins:
 
-[![Gix demo](demos/app_demo.webp)](https://github.com/Niutaq/Gix/releases/download/demo/app_demo.mp4)
 
-Full video (mp4): [download / play](https://github.com/Niutaq/Gix/releases/download/demo/app_demo.mp4) · in-repo [`demos/app_demo.mp4`](demos/app_demo.mp4)
+https://github.com/user-attachments/assets/9e3f863a-3bfb-4bab-8d74-39ac1b29b567
