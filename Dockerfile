@@ -13,7 +13,7 @@ RUN mkdir -p /app-web \
     && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /app-web/wasm_exec.js
 
 # --- Production ---
-FROM docker.io/library/alpine:3.24.1
+FROM docker.io/library/alpine:3.25.0
 
 # Security: Create a non-root user
 RUN addgroup -S gixgroup && adduser -S gixuser -G gixgroup
